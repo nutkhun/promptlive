@@ -9,6 +9,7 @@ const MAX_LIVE_BODY = 40_000;
 const MAX_REPORT_BODY = 120_000;
 const MOVE_KEYS = ['greet', 'benefit', 'demo', 'proof', 'price', 'urgency', 'cta', 'engage'];
 const CRITERIA = ['hook', 'pitch', 'trust', 'offer', 'close', 'engage'];
+const RULE_IDS = ['medical', 'absolute', 'result', 'offplatform', 'platform', 'profanity', 'disparage'];
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
@@ -94,13 +95,15 @@ window_score (0-10, be strict): how well the host performed in THIS window as a 
 
 moves: which core selling moves the host clearly did in the latest transcript (greet newcomers, benefit = concrete benefit/pain point, demo = showing/using the product, proof = reviews/sales numbers/personal use/certification, price, urgency = scarcity/time limit, cta = tell viewers to buy/press basket, engage = ask viewers to type/answer chat/call names).
 
+violations: only when check_rules is true. List claims in the LATEST transcript that break Thai FDA (อย.) advertising rules or live-commerce platform policy, including paraphrases a word list would miss. rule is one of: medical (claims to treat/cure/prevent disease, replace medicine), absolute (best/No.1/100%/guaranteed results/no side effects/"อย. รับรองปลอดภัย"), result (fast or permanent results, e.g. whiter in 7 days, lose 10 kg), offplatform (LINE, phone number, bank transfer, buying outside the app), platform (naming a rival platform listed in rival_platforms), profanity, disparage (attacking competitors). severity 2 for medical, offplatform and profanity, otherwise 1. quote = the exact words from the transcript. Only clear cases; an empty list when nothing is wrong.
+
 hint: ONE short Thai coaching line (max ~70 characters) for the teleprompter telling the host the single most valuable thing to do next, based on what is missing (e.g. "ยังไม่บอกราคาเลย ลองเทียบราคาปกติกับราคาไลฟ์", "มีคนถามไซส์ 2 รอบแล้ว ตอบก่อน", "พูดลอย ๆ ไป ลองยกตัวอย่างผลลัพธ์จริง"). Empty string if the host is doing very well and nothing is urgent.`;
 
 function liveSchema() {
   return {
     type: 'object',
     additionalProperties: false,
-    required: ['comments', 'answered_question_ids', 'purchases', 'window_score', 'moves', 'hint'],
+    required: ['comments', 'answered_question_ids', 'purchases', 'window_score', 'moves', 'violations', 'hint'],
     properties: {
       comments: {
         type: 'array',
@@ -122,6 +125,14 @@ function liveSchema() {
         type: 'object', additionalProperties: false, required: MOVE_KEYS,
         properties: Object.fromEntries(MOVE_KEYS.map((k) => [k, { type: 'boolean' }])),
       },
+      violations: {
+        type: 'array',
+        items: {
+          type: 'object', additionalProperties: false,
+          required: ['quote', 'rule', 'severity'],
+          properties: { quote: { type: 'string' }, rule: { type: 'string', enum: RULE_IDS }, severity: { type: 'integer' } },
+        },
+      },
       hint: { type: 'string' },
     },
   };
@@ -141,6 +152,7 @@ function liveUser(b) {
     `Performance numbers (last 15s): talking ${b.metrics?.talk ?? '?'}%, voice energy ${b.metrics?.energy ?? '?'}%, current silence ${b.metrics?.silence ?? '?'}s, looking at camera ${b.metrics?.facing ?? '?'}%`,
     `Moves done earlier in the session: ${str(b.moves_so_far, 200)}`,
     `Open viewer questions (id: text, seconds waiting):\n${(b.open_questions || []).slice(0, 8).map((q) => `- ${str(q.id, 12)}: ${str(q.text, 120)} (${q.age | 0}s)`).join('\n') || '- none'}`,
+    `check_rules: ${b.check_rules ? 'true' : 'false'} | rival_platforms: ${(b.rival_platforms || []).slice(0, 6).map((x) => str(x, 20)).join(', ')}`,
     `Recent chat:\n${(b.recent_comments || []).slice(-10).map((c) => `- ${str(c, 120)}`).join('\n') || '- none'}`,
     `Host speech, earlier (for context):\n${str(b.transcript_earlier, 2500) || '(nothing)'}`,
     `Host speech, LATEST window (react to this):\n${str(b.transcript_latest, 2500) || '(the host said nothing audible)'}`,
@@ -161,6 +173,9 @@ function cleanLive(out, body) {
     purchases: Math.max(0, Math.min(Math.ceil((body.viewers | 0) * 0.06) + 1, out.purchases | 0)),
     window_score: Math.max(0, Math.min(10, Number(out.window_score) || 0)),
     moves: Object.fromEntries(MOVE_KEYS.map((k) => [k, Boolean(out.moves?.[k])])),
+    violations: body.check_rules ? (Array.isArray(out.violations) ? out.violations : []).slice(0, 3)
+      .filter((v) => RULE_IDS.includes(v.rule) && v.quote)
+      .map((v) => ({ quote: str(v.quote, 80), rule: v.rule, severity: v.severity === 2 ? 2 : 1 })) : [],
     hint: str(out.hint, 120),
   };
 }
@@ -177,6 +192,8 @@ trust - Trust building: reviews, sales numbers, personal experience, certificati
 offer - Offer and urgency: states the price clearly, anchors it against the normal price, adds gifts/codes, scarcity or a time limit, runs flash sales well.
 close - Closing: explicit calls to action (กดตะกร้า, กดสั่ง, CF), repeated regularly (about every 2-3 minutes in a long session), countdown or confirmation of buyers.
 engage - Audience engagement: answers viewer questions (use the log), calls viewers by name, asks people to type in chat, handles objections calmly.
+
+Prohibited or exaggerated claims (listed under "Rule violations") break Thai FDA (อย.) and platform rules: they must lower trust (and offer, if about price or results). If the live was cut for violations, say so in the summary. Mention the most serious one in fixes with a compliant alternative line.
 
 Calibration (follow it):
 - Mostly silent, mumbling, or talking without selling: 0-2 on most criteria.
@@ -233,6 +250,7 @@ function reportUser(b) {
     `Mission: ${str(b.mission, 200)}`,
     `Flash sales / rescue challenges: ${str(b.specials, 600) || 'none'}`,
     `Viewer questions (time, text, answered?):\n${(b.questions || []).slice(0, 60).map((q) => `- [${str(q.t, 6)}] ${str(q.text, 120)} -> ${q.answered ? 'answered' : 'NOT answered'}`).join('\n') || '- none'}`,
+    `Rule violations (time, quote, rule):\n${(b.violations || []).slice(0, 20).map((v) => `- [${str(v.t, 6)}] "${str(v.quote, 80)}" ${str(v.rule, 60)}`).join('\n') || '- none'}${b.suspended ? '\nTHE LIVE WAS CUT BY THE PLATFORM FOR REPEATED VIOLATIONS.' : ''}`,
     `Transcript with timestamps:\n${str(b.transcript, 16000) || '(empty: the speech recognizer heard nothing)'}`,
   ].join('\n');
 }

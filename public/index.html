@@ -91,6 +91,7 @@
     </div>
     <label class="toggle"><input type="checkbox" id="prompter"> แสดงแผงโค้ช AI และโน้ตระหว่างไลฟ์</label>
     <label class="toggle"><input type="checkbox" id="record"> บันทึกวิดีโอ (ไม่มีกรอบไลฟ์ ดาวน์โหลดไปโพสต์ได้)</label>
+    <label class="toggle"><input type="checkbox" id="strict"> ตรวจคำต้องห้ามและการอ้างเกินจริง (ผิดกฎครบ 3 ครั้ง ไลฟ์ถูกตัด)</label>
   </section>
 
   <p class="ai-status" id="aiStatus">กำลังตรวจสอบ AI...</p>
@@ -229,6 +230,17 @@
         <button type="button" id="pinNext" aria-label="สินค้าถัดไป">›</button>
       </div>
 
+      <div class="violation" id="violation" hidden role="alert">
+        <b>⚠️ คำเตือนจากแพลตฟอร์ม</b>
+        <span id="violationText"></span>
+        <small id="strikeText"></small>
+      </div>
+      <div class="suspended" id="suspended" hidden role="alert">
+        <span class="s-ico" aria-hidden="true">🚫</span>
+        <b>ไลฟ์ถูกระงับ</b>
+        <p id="suspendedText">ละเมิดนโยบายของแพลตฟอร์ม</p>
+      </div>
+
       <div class="ready" id="ready">
         <p id="readyMsg">กำลังเปิดกล้อง...</p>
         <button type="button" id="goBtn" class="cta big" disabled>เริ่มไลฟ์</button>
@@ -316,6 +328,11 @@
     <p id="aiSummary" class="headline"></p>
     <div id="aiStrengthsWrap"><h3 class="sub">ทำได้ดี</h3><ul id="aiStrengths" class="bullets"></ul></div>
     <div id="aiHookWrap"><h3 class="sub">ลองเปิดไลฟ์แบบนี้</h3><blockquote id="aiHook" class="say"></blockquote></div>
+  </section>
+
+  <section class="card" id="rulesCard">
+    <h2>คำต้องห้ามและกฎแพลตฟอร์ม</h2>
+    <ul class="violations" id="violationList"></ul>
   </section>
 
   <section class="card">

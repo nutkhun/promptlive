@@ -395,3 +395,20 @@ textarea { min-height: 200px; line-height: 1.65; resize: vertical; }
 .outcomes dd { margin: 2px 0 0; font-family: var(--display); font-size: 1.35rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .chart .v { fill: none; stroke: #6aa8ff; stroke-width: 2.2; stroke-linejoin: round; }
 .lg.v { background: #6aa8ff; }
+
+/* ---------- prohibited words ---------- */
+.violation { position: absolute; z-index: 4; left: 5%; right: 5%; top: calc(43% + env(safe-area-inset-top, 0px)); background: rgba(200,20,40,.94); color: #fff; border-radius: 12px; padding: 10px 14px; display: flex; flex-direction: column; gap: 3px; box-shadow: 0 10px 30px rgba(0,0,0,.45); animation: hintin .3s ease-out; font-size: 14px; }
+.violation b { font-size: 15px; }
+.violation small { opacity: .9; font-variant-numeric: tabular-nums; }
+.suspended { position: absolute; inset: 0; z-index: 6; background: rgba(15,5,10,.92); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding: 24px; color: #fff; }
+.suspended .s-ico { font-size: 56px; }
+.suspended b { font-family: var(--display); font-size: 1.6rem; color: #ff6b81; }
+.suspended p { margin: 0; max-width: 300px; line-height: 1.5; }
+.violations { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.violations li { border-left: 3px solid var(--bad); padding: 4px 0 4px 12px; display: flex; flex-direction: column; gap: 3px; }
+.violations li.sev1 { border-left-color: var(--warn); }
+.violations li.ok { border-left-color: var(--ok); }
+.violations .v-head { font-weight: 600; }
+.violations .v-time { color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; margin-right: 6px; }
+.violations .v-text { color: var(--muted); font-size: .88rem; }
+.violations .v-fix { font-size: .88rem; }

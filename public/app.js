@@ -1,7 +1,7 @@
 // PromptLive. Camera, mic, face analysis, Thai speech-to-text, scoring and recording run in the
 // browser. When the server has an AI key, an AI "director" writes audience comments that react to
 // what the host says, coaching hints and the final report; otherwise an offline engine takes over.
-import { CATEGORIES, GENERIC_QUESTIONS, CHAT, NAMES, HANDLES, MOVES, FILLERS } from './data.js';
+import { CATEGORIES, GENERIC_QUESTIONS, CHAT, NAMES, HANDLES, MOVES, FILLERS, RULES, RIVAL_PLATFORMS } from './data.js';
 
 const CONFIG = {
   rehearsalMinutes: [15, 20, 25, 30],
@@ -12,6 +12,7 @@ const CONFIG = {
   canvasH: 1280,
   videoBitsPerSecond: 2_500_000,
   aiEverySec: 15,
+  strikeLimit: 3,                     // prohibited-word strikes before the live is cut
   mediapipeVersion: '0.10.14',
   faceModel: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
 };
@@ -85,7 +86,7 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 /* ---------------- settings ---------------- */
 const DEFAULTS = {
   mode: 'rehearsal', minutes: 15, skin: 'tiktok', difficulty: 'normal', category: 'skincare',
-  host: 'ร้านผิวใสบายใจ', products: null, script: '', prompter: true, record: true,
+  host: 'ร้านผิวใสบายใจ', products: null, script: '', prompter: true, record: true, strict: true,
 };
 let settings = { ...DEFAULTS, ...store.get('pl.settings', {}) };
 if (![CONFIG.demoMinutes, ...CONFIG.rehearsalMinutes].includes(settings.minutes)) settings.minutes = DEFAULTS.minutes;
@@ -186,7 +187,7 @@ function initHome() {
     input.value = settings[id] || '';
     input.addEventListener('input', () => { settings[id] = input.value; saveSettings(); });
   });
-  ['prompter', 'record'].forEach((id) => {
+  ['prompter', 'record', 'strict'].forEach((id) => {
     const input = $('#' + id);
     input.checked = !!settings[id];
     input.addEventListener('change', () => { settings[id] = input.checked; saveSettings(); });
@@ -427,6 +428,8 @@ async function openStudio() {
   renderStatus(0);
   $('#liveTranscript').replaceChildren(el('span', 'muted', 'ยังไม่มีข้อความ'));
   ['cam', 'mic', 'face', 'speech', 'rec', 'ai'].forEach((k) => sensor(k, 'wait'));
+  $('#violation').hidden = true;
+  $('#suspended').hidden = true;
   if (!settings.record) sensor('rec', 'off');
   sensor('ai', aiAvailable && rehearsal() ? 'ok' : 'off');
   $('#aiLiveNote').textContent = rehearsal() ? (aiAvailable ? 'AI กำลังฟังและเขียนคอมเมนต์ตามที่คุณพูด' : 'โหมดออฟไลน์: คอมเมนต์จากระบบในเครื่อง') : '';
@@ -644,6 +647,7 @@ function onFinal(txt) {
   S.finals.push({ t, text: txt });
   if (S.bucket) S.bucket.chars += txt.replace(/\s/g, '').length;
   detectMoves(txt, t);
+  checkViolations(txt, t);
   const f = countMatches(txt, FILLER_RE);
   if (f) S.fillers += f;
   for (const q of S.pending) {
@@ -680,6 +684,53 @@ function markAnswered(q, t) {
   q.el?.classList.add('answered');
   S.boostAt = t;
   recordMove('engage', t);
+}
+
+/* ---------------- prohibited words / overclaims ---------------- */
+const RULE_BY_ID = Object.fromEntries(RULES.map((r) => [r.id, r]));
+const compiledRules = () => RULES.map((r) => ({
+  ...r,
+  words: r.id === 'platform' ? RIVAL_PLATFORMS[settings.skin] || [] : r.words,
+  regs: (r.patterns || []).map((p) => new RegExp(p, 'i')),
+}));
+
+function checkViolations(txt, t) {
+  if (!settings.strict) return;
+  const low = txt.toLowerCase();
+  for (const r of S.rules || []) {
+    let hit = r.words.find((w) => low.includes(w.toLowerCase()));
+    if (!hit) for (const re of r.regs) { const m = low.match(re); if (m) { hit = m[0]; break; } }
+    if (hit) registerViolation(r, hit, txt, t, 'list');
+  }
+}
+
+function registerViolation(rule, word, text, t, source) {
+  if (!S.running || S.suspended) return;
+  if (S.violations.some((v) => v.rule === rule.id && t - v.t < 15)) return;
+  S.violations.push({ t, rule: rule.id, label: rule.label, word, text, severity: rule.severity, fix: rule.fix, source });
+  S.strikes += rule.severity;
+  S.violationUntil = t + 20;
+  $('#violationText').textContent = `“${word}” · ${rule.label}`;
+  $('#strikeText').textContent = `ผิดกฎสะสม ${Math.min(S.strikes, CONFIG.strikeLimit)}/${CONFIG.strikeLimit}${S.strikes >= CONFIG.strikeLimit ? ' · ไลฟ์ถูกระงับ' : ' · ครบแล้วไลฟ์จะถูกตัด'}`;
+  const box = $('#violation');
+  box.hidden = false;
+  box.style.animation = 'none'; void box.offsetWidth; box.style.animation = '';
+  clearTimeout(S.violationT);
+  S.violationT = setTimeout(() => (box.hidden = true), 5000);
+  if (rehearsal()) {
+    showHint(`เลี่ยงคำว่า “${word}” · ${rule.fix}`, 'rule');
+    if (Math.random() < 0.7) addComment(randomName().display, pick(['พูดเกินจริงป่าวคะ', 'อ้างแบบนี้ได้เหรอ', 'มีหลักฐานไหมคะ', 'ระวังโดนแบนนะ']), 'tough');
+  }
+  if (S.strikes >= CONFIG.strikeLimit) suspendLive(rule, word);
+}
+
+function suspendLive(rule, word) {
+  S.suspended = { t: elapsed(), rule: rule.id, word };
+  $('#violation').hidden = true;
+  $('#suspendedText').textContent = `ผิดกฎครบ ${CONFIG.strikeLimit} ครั้ง ครั้งล่าสุด: “${word}” (${rule.label})`;
+  $('#suspended').hidden = false;
+  clearTimeout(S.cTimer);
+  setTimeout(() => { $('#suspended').hidden = true; endSession(); }, 3500);
 }
 
 function renderLiveTranscript() {
@@ -910,6 +961,7 @@ function beginSession() {
     ctaBoostUntil: -1, priceBoostUntil: -1, lastSecond: 0, tick: 0, lastJoinAt: -9,
     specials: [], lastSpecialEnd: -999, aiQueue: [], aiPurchases: [], aiBusy: false, aiLast: 0,
     aiFails: 0, aiCalls: 0, aiTranscriptMark: 0, peakViewers: 0, viewerLog: [],
+    violations: [], strikes: 0, violationUntil: -1, suspended: null, rules: compiledRules(),
   });
   S.limit = (rehearsal() ? settings.minutes : CONFIG.liveMaxMinutes) * 60;
   S.viewers = rehearsal() ? DIFF[settings.difficulty].start : 0;
@@ -995,6 +1047,7 @@ function updatePerformance(t) {
   local += Math.min(0.18, bonus);
   if (S.srResults > 0 && S.pending.some((q) => !q.answered && t - q.t > 20 && t - q.t < 60)) local -= 0.08;
   local += { easy: 0.05, normal: 0, hard: -0.07 }[settings.difficulty];
+  if (t < S.violationUntil) local -= 0.3; // viewers distrust overclaims
   const aiFresh = S.Pai != null && t - S.PaiAt < 35 && sil < 3 && talk >= 0.2;
   const target = clamp(aiFresh ? Math.min(0.45 * local + 0.55 * S.Pai, local + 0.3) : local, 0, 1);
   S.P += (target - S.P) * 0.22;
@@ -1294,6 +1347,8 @@ async function callAi(t, newText) {
     moves_so_far: movesSoFar || 'none yet',
     open_questions: S.pending.filter((q) => !q.answered && t - q.t < 60).map((q) => ({ id: q.id, text: q.text, age: Math.round(t - q.t) })),
     recent_comments: S.chat.slice(-10),
+    check_rules: settings.strict,
+    rival_platforms: RIVAL_PLATFORMS[settings.skin],
     transcript_earlier: S.finals.filter((f) => f.t < S.aiTranscriptMark && t - f.t < 120).map((f) => f.text).join(' '),
     transcript_latest: newText.map((f) => f.text).join(' '),
   };
@@ -1311,6 +1366,12 @@ async function callAi(t, newText) {
     S.aiQueue.push(...(out.comments || []).map((c) => ({ ...c, expires: now + 30 })));
     for (const id of out.answered_question_ids || []) { const q = S.pending.find((x) => x.id === id); if (q) markAnswered(q, now); }
     if (body.transcript_latest.trim()) for (const [k, v] of Object.entries(out.moves || {})) if (v) recordMove(k, now);
+    if (settings.strict && body.transcript_latest.trim()) {
+      for (const v of out.violations || []) {
+        const rule = RULE_BY_ID[v.rule];
+        if (rule && v.quote) registerViolation({ ...rule, severity: v.severity === 2 ? 2 : 1 }, v.quote, v.quote, now, 'ai');
+      }
+    }
     for (let i = 0; i < (out.purchases | 0); i++) S.aiPurchases.push(now + 1 + Math.random() * 12);
     S.aiPurchases.sort((a, b) => a - b);
     S.Pai = clamp((Number(out.window_score) || 0) / 10);
@@ -1411,6 +1472,9 @@ function computeMetrics() {
     specials: S.specials || [],
     mission: S.mission,
     hints: S.hints || [],
+    violations: S.violations || [],
+    strikes: S.strikes || 0,
+    suspended: S.suspended,
   };
 }
 
@@ -1432,6 +1496,8 @@ async function requestReport(m) {
     mission: m.mission ? `${m.mission.text}: ${m.mission.done ? 'สำเร็จ' : 'ไม่สำเร็จ'}` : 'none (pre-record live)',
     specials: m.specials.map((s) => s.type === 'flash' ? `flash sale at ${fmtTime(s.start)}: sold ${s.sold}/${s.target}` : `rescue at ${fmtTime(s.start)}: ${s.success ? 'recovered' : 'failed'}`).join('; '),
     questions: m.questions,
+    violations: m.violations.map((v) => ({ t: fmtTime(v.t), quote: v.word, rule: v.label })),
+    suspended: !!m.suspended,
     transcript,
   };
   const ctrl = new AbortController();
@@ -1478,7 +1544,7 @@ function computeScore(m, ai) {
     // offline: keyword evidence only, so content scores are capped at 6/10
     scores.hook = Math.min(8, hookObj);
     scores.pitch = Math.min(6, m.moves.benefit * 1.5 + m.moves.demo * 1.5);
-    scores.trust = Math.min(6, m.moves.proof * 2);
+    scores.trust = Math.max(0, Math.min(6, m.moves.proof * 2) - m.violations.length * 2);
     scores.offer = Math.min(6, (m.moves.price ? 2 : 0) + Math.min(2, m.moves.urgency) + (m.anchor ? 1.5 : 0) + m.specials.filter((s) => s.type === 'flash' && s.success).length);
     scores.close = Math.min(6, closeObj);
     scores.engage = Math.min(8, engageObj);
@@ -1511,6 +1577,12 @@ function computeScore(m, ai) {
   if (m.talk < 0.35) addCap(45, `พูดแค่ ${pct(m.talk)} ของเวลา ที่เหลือเงียบ`);
   if (m.srOK && !m.moves.price) addCap(60, 'ไม่ได้บอกราคาเลย');
   if (m.srOK && !m.moves.cta) addCap(60, 'ไม่ได้ชวนกดตะกร้าหรือชวนซื้อเลย');
+  if (m.suspended) addCap(25, `ไลฟ์ถูกระงับเพราะผิดกฎแพลตฟอร์มครบ ${CONFIG.strikeLimit} ครั้ง`);
+  if (m.violations.length) {
+    const p = Math.min(30, m.strikes * 5);
+    penalty += p;
+    caps.push(`พูดคำต้องห้ามหรืออ้างเกินจริง ${m.violations.length} ครั้ง (หัก ${p} คะแนน)`);
+  }
   if (m.s30) { penalty += Math.min(20, m.s30 * 5); caps.push(`เงียบเกิน 30 วินาที ${m.s30} ครั้ง (หัก ${Math.min(20, m.s30 * 5)} คะแนน)`); }
   const overall = clamp(Math.min(raw, cap) - penalty, 0, 100);
 
@@ -1611,6 +1683,21 @@ function renderResult(r, m, ai, blob) {
     ? `${s.success ? '⚡✅' : '⚡❌'} แฟลชเซลนาทีที่ ${fmtTime(s.start)}: ขายได้ ${s.sold}/${s.target} ชิ้น`
     : `${s.success ? '🚨✅' : '🚨❌'} ช่วงคนออก นาทีที่ ${fmtTime(s.start)}: ${s.success ? 'ดึงผู้ชมกลับมาได้' : 'ดึงกลับไม่ได้'}`));
   sp.replaceChildren(...items.map((t) => el('li', null, t)));
+
+  const vl = $('#violationList');
+  if (!settings.strict) vl.replaceChildren(el('li', 'ok', 'ปิดการตรวจคำต้องห้ามไว้ในรอบนี้'));
+  else if (!m.srOK) vl.replaceChildren(el('li', 'ok', 'ระบบไม่ได้ยินคำพูด จึงตรวจคำต้องห้ามไม่ได้'));
+  else if (!m.violations.length) vl.replaceChildren(el('li', 'ok', '✅ ไม่พบคำต้องห้ามหรือการอ้างเกินจริง'));
+  else vl.replaceChildren(...m.violations.map((v) => {
+    const li = el('li', `sev${v.severity}`);
+    const head = el('span', 'v-head');
+    head.append(el('span', 'v-time', fmtTime(v.t)), document.createTextNode(`“${v.word}” · ${v.label}${v.severity === 2 ? ' (ร้ายแรง)' : ''}`));
+    li.append(head);
+    if (v.text && v.text !== v.word) li.append(el('span', 'v-text', `ประโยคที่พูด: ${v.text}`));
+    li.append(el('span', 'v-fix', `ควรพูดแทน: ${v.fix}`));
+    return li;
+  }));
+  if (m.suspended) vl.prepend(el('li', '', `🚫 ไลฟ์ถูกตัดที่นาที ${fmtTime(m.suspended.t)}`));
 
   renderChart();
 

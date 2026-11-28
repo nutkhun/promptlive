@@ -21,12 +21,17 @@ Live at **https://promptlive.getworkdone.space**
 - AI coach panel: mission (viewers / orders / answered questions), checklist of selling moves, pop-up hints
 - Flash-sale mission when the host is doing well; rescue challenge when viewers are leaving
 - Pre-record Live mode: same screen, no audience simulation, up to 60 min (`CONFIG.liveMaxMinutes`)
+- Prohibited words and overclaims (Thai FDA advertising rules + platform policy, `RULES` in `public/data.js`):
+  medical claims, absolute/100% claims, fast or permanent results, off-platform selling, rival platforms,
+  profanity, attacking competitors. The AI also catches paraphrases. Each one shows a platform warning and
+  drops viewers; 3 strikes cut the live (`CONFIG.strikeLimit`). Can be turned off in setup.
 
 ### Scoring (100 points)
 Built on the live-selling structure top hosts use (hook → product → trust → offer/urgency → close):
 hook 15 · product pitch 20 · trust 10 · offer & urgency 15 · close/CTA 15 · engagement 15 · delivery 10.
 Honesty limits: no words heard → max 30; under 120 transcript characters/min → max 30; talking < 35 % of
-the time → max 45; no price or no call to action → max 60; each silence over 30 s → −5.
+the time → max 45; no price or no call to action → max 60; each silence over 30 s → −5;
+each prohibited-word strike → −5 (max −30); live cut by violations → max 25.
 
 ## Setup
 
