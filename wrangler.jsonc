@@ -24,6 +24,9 @@
   },
   // Per-visitor limit on AI calls (protects the API key from abuse).
   "ratelimits": [
-    { "name": "AI_LIMIT", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }
-  ]
+    { "name": "AI_LIMIT", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } },
+    { "name": "STT_LIMIT", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } }
+  ],
+  // Workers AI: Whisper speech-to-text when the phone's own recognizer gives nothing.
+  "ai": { "binding": "AI" }
 }

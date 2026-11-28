@@ -2,6 +2,7 @@
 //   POST /api/live     -> live "director": audience comments, coaching hint, window score
 //   POST /api/report   -> end-of-session scored report
 //   POST /api/session  -> anonymous session summary (for the admin dashboard)
+//   POST /api/transcribe -> Thai speech-to-text fallback (Whisper on Workers AI, binding AI)
 //   GET  /api/status   -> whether AI is available right now
 //   /admin, /api/admin/* -> password-protected dashboard (see admin.js)
 // Secrets: ANTHROPIC_API_KEY, ADMIN_PASSWORD. Usage and settings live in D1 (binding DB).
@@ -11,6 +12,10 @@ import { handleAdmin, getSettings, todayCost, bangkokDay, priceOf } from './admi
 const MAX_LIVE_BODY = 40_000;
 const MAX_REPORT_BODY = 120_000;
 const MAX_SESSION_BODY = 4_000;
+const MAX_AUDIO_BYTES = 1_500_000;
+const WHISPER = '@cf/openai/whisper-large-v3-turbo';
+// Whisper sometimes "hears" these on near-silent clips
+const HALLUCINATIONS = ['ขอบคุณที่รับชม', 'ซับไตเติ้ล', 'subtitles by', 'โปรดติดตามตอนต่อไป', 'thank you for watching'];
 const MOVE_KEYS = ['greet', 'benefit', 'demo', 'proof', 'price', 'urgency', 'cta', 'engage'];
 const CRITERIA = ['hook', 'pitch', 'trust', 'offer', 'close', 'engage'];
 const RULE_IDS = ['medical', 'absolute', 'result', 'offplatform', 'platform', 'profanity', 'disparage'];
@@ -37,7 +42,7 @@ export default {
 
     if (path === '/api/status') {
       const st = await aiState(env);
-      return json({ ai: st.ok, reason: st.reason, live_interval_sec: st.settings.live_interval_sec });
+      return json({ ai: st.ok, reason: st.reason, live_interval_sec: st.settings.live_interval_sec, stt: Boolean(env.AI) });
     }
     if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
 
@@ -49,6 +54,7 @@ export default {
       if (!success) return json({ error: 'rate_limited' }, 429);
     }
 
+    if (path === '/api/transcribe') return transcribe(request, env, ctx);
     const route = { '/api/live': 'live', '/api/report': 'report', '/api/session': 'session' }[path];
     if (!route) return json({ error: 'not_found' }, 404);
     const raw = await request.text();
@@ -102,6 +108,39 @@ async function callClaude(client, model, effort, maxTokens, system, schema, user
   try { return { out: JSON.parse(text), response }; } catch { throw fail('bad_output'); }
 }
 
+/* ---------------- speech-to-text fallback ---------------- */
+async function transcribe(request, env, ctx) {
+  if (!env.AI) return json({ error: 'stt_not_configured' }, 503);
+  if (env.STT_LIMIT) {
+    const { success } = await env.STT_LIMIT.limit({ key: request.headers.get('cf-connecting-ip') || 'unknown' });
+    if (!success) return json({ error: 'rate_limited' }, 429);
+  }
+  const buf = await request.arrayBuffer();
+  if (buf.byteLength > MAX_AUDIO_BYTES) return json({ error: 'too_large' }, 413);
+  if (buf.byteLength < 800) return json({ text: '' });
+  let hint = '';
+  try { hint = decodeURIComponent(request.headers.get('x-hint') || '').slice(0, 220); } catch { /* bad header */ }
+  const started = Date.now();
+  const sessionId = (request.headers.get('x-session-id') || '').slice(0, 40) || null;
+  try {
+    const out = await env.AI.run(WHISPER, {
+      audio: Buffer.from(buf).toString('base64'),
+      task: 'transcribe',
+      language: 'th',
+      vad_filter: true,
+      ...(hint ? { initial_prompt: hint } : {}),
+    });
+    let text = String(out?.text || '').trim();
+    if (HALLUCINATIONS.some((h) => text.toLowerCase().replace(/[.\s!]/g, '') === h.replace(/\s/g, ''))) text = '';
+    ctx.waitUntil(logCall(env, { route: 'transcribe', session_id: sessionId, model: 'whisper-large-v3-turbo', usage: { audio_seconds: out?.transcription_info?.duration || 0 }, ms: Date.now() - started, status: 'ok' }).catch(() => {}));
+    return json({ text: text.slice(0, 2000) });
+  } catch (error) {
+    console.error('whisper failed', error);
+    ctx.waitUntil(logCall(env, { route: 'transcribe', session_id: sessionId, model: 'whisper-large-v3-turbo', usage: null, ms: Date.now() - started, status: 'stt_error' }).catch(() => {}));
+    return json({ error: 'stt_failed' }, 502);
+  }
+}
+
 /* ---------------- usage + session logging (D1) ---------------- */
 async function logCall(env, { route, session_id, model, usage, ms, status }) {
   if (!env.DB) return;
@@ -109,7 +148,7 @@ async function logCall(env, { route, session_id, model, usage, ms, status }) {
   const inTok = u.input_tokens || 0, outTok = u.output_tokens || 0;
   const cr = u.cache_read_input_tokens || 0, cw = u.cache_creation_input_tokens || 0;
   const p = priceOf(model);
-  const cost = (inTok * p.in + outTok * p.out + cr * p.cr + cw * p.cw) / 1e6;
+  const cost = p.perMinute ? ((u.audio_seconds || 0) / 60) * p.perMinute : (inTok * p.in + outTok * p.out + cr * p.cr + cw * p.cw) / 1e6;
   const now = Date.now();
   await env.DB.prepare(`INSERT INTO ai_calls (ts, day, session_id, route, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, latency_ms, status)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -134,9 +173,9 @@ async function saveSession(env, b) {
   }
   if (b.phase === 'end') {
     await env.DB.prepare(`UPDATE sessions SET ended_at = ?, duration_sec = ?, score = ?, score_source = ?, peak_viewers = ?, purchases = ?,
-      questions = ?, answered = ?, violations = ?, suspended = ? WHERE id = ?`)
+      questions = ?, answered = ?, violations = ?, suspended = ?, stt = ? WHERE id = ?`)
       .bind(now, int(b.duration_sec, 7200), int(b.score, 100), pickStr(b.score_source, ['ai', 'offline', 'none']), int(b.peak_viewers),
-        int(b.purchases), int(b.questions), int(b.answered), int(b.violations), b.suspended ? 1 : 0, b.id)
+        int(b.purchases), int(b.questions), int(b.answered), int(b.violations), b.suspended ? 1 : 0, pickStr(b.stt, ['browser', 'server', 'none']), b.id)
       .run();
   }
 }

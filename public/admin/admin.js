@@ -4,7 +4,8 @@ import { CATEGORIES } from '../data.js';
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const CAT = Object.fromEntries(CATEGORIES.map((c) => [c.id, c.name]));
-const ROUTE = { live: 'คอมเมนต์และโค้ชระหว่างไลฟ์', report: 'รายงานหลังไลฟ์' };
+const ROUTE = { live: 'คอมเมนต์และโค้ชระหว่างไลฟ์', report: 'รายงานหลังไลฟ์', transcribe: 'ถอดเสียง (สำรอง)' };
+const STT = { browser: 'มือถือ', server: 'เซิร์ฟเวอร์', none: 'ไม่ได้ยิน' };
 let data = null;
 let range = 'd7';
 
@@ -41,13 +42,13 @@ function render() {
     [2, 3, 4, 5, 6, 7, 8], 'ยังไม่มีการเรียก AI ใน 30 วันนี้');
   renderSettings();
   renderEstimate();
-  table($('#sessionsTable'), ['เวลา', 'โหมด', 'หน้าจอ', 'หมวด', 'ความยาว', 'คะแนน', 'ผู้ชมสูงสุด', 'ยอดซื้อ', 'ตอบคำถาม', 'คำต้องห้าม', 'ค่า AI', 'อุปกรณ์'],
+  table($('#sessionsTable'), ['เวลา', 'โหมด', 'หน้าจอ', 'หมวด', 'ความยาว', 'คะแนน', 'ผู้ชมสูงสุด', 'ยอดซื้อ', 'ตอบคำถาม', 'คำต้องห้าม', 'ค่า AI', 'ถอดเสียง', 'อุปกรณ์'],
     data.recent_sessions.map((s) => [
       new Date(s.started_at).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }),
       s.mode === 'live' ? 'ไลฟ์จริง' : 'ซ้อม', s.skin === 'shopee' ? 'Shopee' : 'TikTok', CAT[s.category] || s.category || '-',
       s.ended_at ? fmtTime(s.duration_sec) : 'ไม่จบ', s.score ?? '-', n0(s.peak_viewers), n0(s.purchases),
       s.questions ? `${s.answered}/${s.questions}` : '-', s.suspended ? `${s.violations} (ถูกตัด)` : n0(s.violations),
-      s.cost ? thb(s.cost) : '-', `${s.device === 'phone' ? 'มือถือ' : 'คอม'}${s.installed ? ' · แอป' : ''}`,
+      s.cost ? thb(s.cost) : '-', STT[s.stt] || '-', `${s.device === 'phone' ? 'มือถือ' : 'คอม'}${s.installed ? ' · แอป' : ''}`,
     ]), [4, 5, 6, 7, 8, 9, 10], 'ยังไม่มีการซ้อม');
   table($('#errorsTable'), ['เวลา', 'ส่วน', 'โมเดล', 'สถานะ', 'เวลาตอบ'],
     data.recent_errors.map((e) => [new Date(e.ts).toLocaleString('th-TH'), ROUTE[e.route] || e.route, modelLabel(e.model), e.status, `${((e.latency_ms || 0) / 1000).toFixed(1)} วิ`]),

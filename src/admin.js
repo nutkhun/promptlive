@@ -9,6 +9,8 @@ export const PRICES = {
   'claude-opus-5': { label: 'Claude Opus 5', in: 5, out: 25, cr: 0.5, cw: 6.25 },
   'claude-opus-4-8': { label: 'Claude Opus 4.8', in: 5, out: 25, cr: 0.5, cw: 6.25 },
   'claude-sonnet-5': { label: 'Claude Sonnet 5', in: 2, out: 10, cr: 0.2, cw: 2.5 },
+  // Workers AI speech-to-text, billed per audio minute (approximate list price)
+  'whisper-large-v3-turbo': { label: 'Whisper (ถอดเสียง)', perMinute: 0.00051, in: 0, out: 0, cr: 0, cw: 0 },
 };
 export const MODEL_CHOICES = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'];
 const PRICE_KEYS = Object.keys(PRICES).sort((a, b) => b.length - a.length);

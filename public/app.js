@@ -12,6 +12,7 @@ const CONFIG = {
   canvasH: 1280,
   videoBitsPerSecond: 2_500_000,
   aiEverySec: 15,
+  sttSegmentSec: 8,                   // server speech-to-text clip length
   strikeLimit: 3,                     // prohibited-word strikes before the live is cut
   mediapipeVersion: '0.10.14',
   faceModel: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
@@ -100,6 +101,21 @@ if (!Array.isArray(settings.products) || !settings.products.length) {
 }
 delete settings.product; delete settings.price; delete settings.orig; delete settings.productImg;
 const category = () => CATEGORIES.find((c) => c.id === settings.category) || CATEGORIES[0];
+// Sample products shipped by earlier versions count as samples too, so they never linger in another category.
+const LEGACY_SAMPLES = ['เซรั่มวิตามินซี เข้มข้น 30ml'];
+const isSampleOf = (p, catId) => !p.img && (LEGACY_SAMPLES.includes(p.name) || CATEGORIES.some((c) => c.id !== catId && c.products.some((x) => x.name === p.name)));
+function normalizeBasket() {
+  const own = settings.products.filter((p) => p.name.trim() && !isSampleOf(p, settings.category));
+  const removed = settings.products.length - own.length;
+  settings.products = own.length ? own : sampleProducts(settings.category);
+  return removed;
+}
+if ((settings.v || 0) < 3) {
+  // the first version saved its vitamin-C sample script as the user's notes; drop it
+  if (typeof settings.script === 'string' && settings.script.includes('เซรั่มวิตามินซี') && settings.script.includes('ใครเพิ่งเข้ามาพิมพ์')) settings.script = '';
+  settings.v = 3;
+}
+normalizeBasket();
 function sampleProducts(catId) {
   const cat = CATEGORIES.find((c) => c.id === catId) || CATEGORIES[0];
   return cat.products.map((p) => ({ name: p.name, price: p.price, orig: p.orig, img: '' }));
@@ -111,6 +127,7 @@ function saveSettings() {
 /* ---------------- home / setup ---------------- */
 let activeItem = 0;
 let aiAvailable = false;
+let sttAvailable = false;
 let aiReason = '';
 
 function toastHome(text) {
@@ -171,13 +188,10 @@ function initHome() {
     settings.category = b.dataset.cat;
     if (changed) {
       // sample products from other categories are swapped out; the user's own products stay
-      const isSample = (p) => !p.img && CATEGORIES.some((c) => c.id !== settings.category && c.products.some((s) => s.name === p.name));
-      const own = settings.products.filter((p) => !isSample(p) && p.name.trim());
-      const hadSamples = own.length < settings.products.length;
-      settings.products = own.length ? own : sampleProducts(settings.category);
+      const removed = normalizeBasket();
       activeItem = 0;
       renderBasket();
-      if (hadSamples) toastHome(own.length ? `เอาสินค้าตัวอย่างของหมวดเดิมออกแล้ว เหลือสินค้าของคุณ ${own.length} ชิ้น` : `เปลี่ยนเป็นสินค้าตัวอย่างหมวด${category().name}แล้ว`);
+      if (removed) toastHome(`เปลี่ยนสินค้าตัวอย่างเป็นหมวด${category().name}แล้ว`);
     }
     saveSettings(); renderHome();
   });
@@ -217,6 +231,7 @@ async function checkAi() {
     aiAvailable = !!j.ai;
     aiReason = j.reason || '';
     if (j.live_interval_sec) CONFIG.aiEverySec = j.live_interval_sec;
+    sttAvailable = !!j.stt;
   } catch { aiAvailable = false; }
   box.classList.toggle('on', aiAvailable);
   box.textContent = aiAvailable
@@ -649,9 +664,9 @@ function startSpeech() {
   } catch { sensor('speech', 'off'); }
 }
 
-function onFinal(txt) {
+function onFinal(txt, at) {
   if (S.t0 == null || !S.running) return;
-  const t = elapsed();
+  const t = at ?? elapsed();
   S.srResults++;
   sensor('speech', 'ok');
   S.finals.push({ t, text: txt });
@@ -675,8 +690,8 @@ function detectMoves(txt, t) {
     MOVE_RE[k].lastIndex = 0;
     if (MOVE_RE[k].test(low)) recordMove(k, t);
   }
-  const price = String(num(pinned()?.price) || '');
-  if (price && low.includes(price)) recordMove('price', t);
+  const flat = low.replace(/(\d),(\d)/g, '$1$2');
+  if (products().some((p) => num(p.price) && flat.includes(String(num(p.price)))) || /฿\s?\d|\d+\s?(บาท|baht)/.test(flat)) recordMove('price', t);
 }
 
 function recordMove(k, t) {
@@ -745,6 +760,63 @@ function suspendLive(rule, word) {
   setTimeout(() => { $('#suspended').hidden = true; endSession(); }, 3500);
 }
 
+/* ---------------- server speech-to-text fallback ---------------- */
+// Phone browsers often give no transcript while the camera records (and none at all in iPhone
+// home-screen apps). If that happens, short audio clips go to Whisper on the server instead.
+function maybeSwitchToServerStt(t) {
+  if (S.stt !== 'browser' || !sttAvailable) return;
+  const talkSecs = S.timeline.filter((x) => x.talkRaw >= 0.3).length;
+  if (!SR || S.srDead || (S.srResults === 0 && t >= 10 && talkSecs >= 4)) startServerStt();
+}
+
+function startServerStt() {
+  if (S.stt === 'server' || !S.stream || !window.MediaRecorder) return;
+  S.stt = 'server';
+  S.srDead = true;
+  try { S.rec?.abort?.(); } catch { /* not running */ }
+  sensor('speech', 'ok');
+  $('#aiLiveNote').textContent = 'ใช้ระบบถอดเสียงบนเซิร์ฟเวอร์ (คำพูดจะขึ้นช้ากว่าเล็กน้อย)';
+  const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find((m) => { try { return MediaRecorder.isTypeSupported(m); } catch { return false; } }) || '';
+  const audio = new MediaStream(S.stream.getAudioTracks());
+  const segment = () => {
+    if (!S.listening) return;
+    const fromIdx = S.timeline.length;
+    let rec;
+    try { rec = new MediaRecorder(audio, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : undefined); }
+    catch { sensor('speech', 'off'); return; }
+    const parts = [];
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) parts.push(e.data); };
+    rec.onstop = () => {
+      const at = elapsed();
+      segment(); // next clip starts right away
+      const talk = avg(S.timeline.slice(fromIdx).map((x) => x.talkRaw));
+      if (talk >= 0.12 && parts.length) sendClip(new Blob(parts, { type: rec.mimeType || mime || 'audio/webm' }), at);
+    };
+    rec.start();
+    setTimeout(() => { try { rec.stop(); } catch { /* stopped */ } }, CONFIG.sttSegmentSec * 1000);
+  };
+  segment();
+}
+
+async function sendClip(blob, at) {
+  const hint = `ไลฟ์ขายของ ${category().name} ${products().map((p) => `${p.name} ${num(p.price)} บาท`).join(' ')} ราคา กดตะกร้า โปรโมชั่น`.slice(0, 220);
+  try {
+    const r = await fetch('/api/transcribe', {
+      method: 'POST',
+      headers: { 'content-type': blob.type || 'audio/webm', 'x-session-id': S.sessionId || '', 'x-hint': encodeURIComponent(hint) },
+      body: blob,
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const { text } = await r.json();
+    S.sttFails = 0;
+    if (text && S.running) { onFinal(text, at - CONFIG.sttSegmentSec / 2); renderLiveTranscript(); }
+  } catch (e) {
+    console.warn('transcribe failed', e);
+    S.sttFails = (S.sttFails || 0) + 1;
+    if (S.sttFails >= 4) { sensor('speech', 'off'); $('#aiLiveNote').textContent = 'ถอดเสียงไม่สำเร็จ ตรวจสัญญาณอินเทอร์เน็ต'; }
+  }
+}
+
 function renderLiveTranscript() {
   const box = $('#liveTranscript');
   box.replaceChildren();
@@ -776,13 +848,25 @@ function missionProgress() {
   return (S.pending || []).filter((q) => q.answered).length;
 }
 
-function setupCoachPanel() {
+function renderNotes() {
   const list = products();
-  const notes = settings.script.trim()
-    || list.map((p) => `• ${p.name}: ราคาไลฟ์ ฿${money(num(p.price))}${num(p.orig) > num(p.price) ? ` (ปกติ ฿${money(num(p.orig))})` : ''}`).join('\n')
-    + `\n\nหมวด${category().name} ควรพูดเรื่อง:\n${category().talk.map((x) => `• ${x}`).join('\n')}\n• โชว์: ${category().demo}`
-    + '\n\nลำดับ: ประโยคดึงคน → จุดเด่น → โชว์สินค้า → รีวิว → บอกราคา → เร่ง → ชวนกดตะกร้า';
-  $('#prompterText').replaceChildren(...notes.split(/\n+/).map((p) => el('p', null, p)));
+  const cat = category();
+  const p = pinned() || list[0];
+  const lines = [
+    `🛍️ สินค้าในไลฟ์นี้${list.length > 1 ? ' (กด ‹ › เพื่อสลับสินค้าที่ปักหมุด)' : ''}`,
+    ...list.map((x, i) => `${i === S.pin ? '👉' : '•'} ${x.name}: ราคาไลฟ์ ฿${money(num(x.price))}${num(x.orig) > num(x.price) ? ` (ปกติ ฿${money(num(x.orig))})` : ''}`),
+    `ลองเปิดแบบนี้: “${cat.pitch.replace('{name}', p?.name || 'สินค้า')}”`,
+    `หมวด${cat.name}: ลูกค้าอยากรู้`,
+    ...cat.talk.map((x) => `• ${x}`),
+    `• โชว์: ${cat.demo}`,
+  ];
+  if (settings.script.trim()) lines.push('📝 โน้ตของคุณ', ...settings.script.trim().split(/\n+/));
+  lines.push('ลำดับ: ดึงคน → จุดเด่น → โชว์ → รีวิว → บอกราคา → เร่ง → ชวนกดตะกร้า');
+  $('#prompterText').replaceChildren(...lines.map((x) => el('p', /^(🛍️|หมวด|📝)/.test(x) ? 'np-head' : '', x)));
+}
+
+function setupCoachPanel() {
+  renderNotes();
   S.tpOffset = 0;
   S.tpSpeed = store.get('pl.tpSpeed', 1);
   S.tpPlaying = false;
@@ -887,6 +971,7 @@ function switchPin(d) {
   if (n < 2) return;
   S.pin = (S.pin + d + n) % n;
   renderPinned();
+  renderNotes();
 }
 
 /* ---------------- recording (clean camera only, vertical) ---------------- */
@@ -976,6 +1061,7 @@ function beginSession() {
     specials: [], lastSpecialEnd: -999, aiQueue: [], aiPurchases: [], aiBusy: false, aiLast: 0,
     aiFails: 0, aiCalls: 0, aiTranscriptMark: 0, peakViewers: 0, viewerLog: [],
     violations: [], strikes: 0, violationUntil: -1, suspended: null, rules: compiledRules(),
+    stt: 'browser', sttFails: 0,
   });
   S.limit = (rehearsal() ? settings.minutes : CONFIG.liveMaxMinutes) * 60;
   S.viewers = rehearsal() ? DIFF[settings.difficulty].start : 0;
@@ -1030,14 +1116,16 @@ function onSecond(t) {
   }
   S.timeline[S.timeline.length - 1].P = S.P || 0;
   updateSide();
+  maybeSwitchToServerStt(t);
   if (left <= 0) endSession();
 }
 
 // When the transcript works but hears no words while the mic hears "talking", it is noise.
 function verifySpeech() {
-  if (!SR || S.srDead || !S.rec) return; // can't verify without a working recognizer
-  if (S.srResults === 0 && S.timeline.length < 15) return;
-  const w = S.timeline.slice(-12);
+  const server = S.stt === 'server';
+  if (!server && (!SR || S.srDead || !S.rec)) return; // can't verify without a working recognizer
+  if (S.srResults === 0 && S.timeline.length < (server ? 30 : 15)) return;
+  const w = S.timeline.slice(server ? -24 : -12); // server transcripts arrive a few seconds late
   const chars = w.reduce((s, x) => s + x.chars, 0);
   const talk = avg(w.map((x) => x.talkRaw));
   const cur = S.timeline[S.timeline.length - 1];
@@ -1452,6 +1540,7 @@ async function endSession() {
   reportSession({
     phase: 'end', duration_sec: metrics.D, score: result.overall, score_source: result.source, peak_viewers: metrics.viewers.peak,
     purchases: metrics.purchases, questions: metrics.asked, answered: metrics.answered, violations: metrics.violations.length, suspended: !!metrics.suspended,
+    stt: metrics.srOK ? S.stt : 'none',
   });
   saveHistory(result);
   renderResult(result, metrics, ai, blob);

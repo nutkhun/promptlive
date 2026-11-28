@@ -240,6 +240,7 @@ textarea { min-height: 200px; line-height: 1.65; resize: vertical; }
 .prompter-view { position: relative; flex: 1; min-height: 0; overflow: hidden; -webkit-mask-image: linear-gradient(transparent 0, #000 14%, #000 72%, transparent 100%); mask-image: linear-gradient(transparent 0, #000 14%, #000 72%, transparent 100%); cursor: pointer; }
 .prompter-text { padding: 14px 14px 70%; font-size: 2.05cqh; line-height: 1.55; font-weight: 500; text-shadow: 0 1px 3px rgba(0,0,0,.9); will-change: transform; }
 .prompter-text p { margin: 0 0 .55em; }
+.prompter-text p.np-head { color: #ffd27a; font-weight: 600; margin-top: .4em; }
 .prompter-ctl { position: absolute; right: 6px; bottom: 6px; display: flex; gap: 4px; align-items: center; background: rgba(0,0,0,.55); border-radius: 999px; padding: 3px; font-size: 12px; }
 .prompter-ctl button { border: 0; background: rgba(255,255,255,.14); color: #fff; border-radius: 999px; min-width: 28px; height: 26px; padding: 0 8px; font-size: 12px; }
 .prompter-ctl span { min-width: 30px; text-align: center; font-variant-numeric: tabular-nums; }
