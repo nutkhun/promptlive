@@ -1,0 +1,254 @@
+// PromptLive Worker: serves the static app and two AI endpoints.
+//   POST /api/live    -> live "director": audience comments, coaching hint, window score
+//   POST /api/report  -> end-of-session scored report
+//   GET  /api/status  -> whether AI is configured
+// The Anthropic API key is a Worker secret (ANTHROPIC_API_KEY); it never reaches the browser.
+import Anthropic from '@anthropic-ai/sdk';
+
+const MAX_LIVE_BODY = 40_000;
+const MAX_REPORT_BODY = 120_000;
+const MOVE_KEYS = ['greet', 'benefit', 'demo', 'proof', 'price', 'urgency', 'cta', 'engage'];
+const CRITERIA = ['hook', 'pitch', 'trust', 'offer', 'close', 'engage'];
+
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+});
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
+
+    if (url.pathname === '/api/status') return json({ ai: Boolean(env.ANTHROPIC_API_KEY) });
+    if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
+    if (!env.ANTHROPIC_API_KEY) return json({ error: 'ai_not_configured' }, 503);
+
+    // Only this site's own pages may call the AI endpoints.
+    const origin = request.headers.get('origin');
+    if (origin !== url.origin) return json({ error: 'forbidden' }, 403);
+
+    if (env.AI_LIMIT) {
+      const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+      const { success } = await env.AI_LIMIT.limit({ key: ip });
+      if (!success) return json({ error: 'rate_limited' }, 429);
+    }
+
+    const route = url.pathname === '/api/live' ? 'live' : url.pathname === '/api/report' ? 'report' : null;
+    if (!route) return json({ error: 'not_found' }, 404);
+
+    const raw = await request.text();
+    if (raw.length > (route === 'live' ? MAX_LIVE_BODY : MAX_REPORT_BODY)) return json({ error: 'too_large' }, 413);
+    let body;
+    try { body = JSON.parse(raw); } catch { return json({ error: 'bad_json' }, 400); }
+
+    const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+    try {
+      if (route === 'live') return json(cleanLive(await callClaude(client, env.LIVE_MODEL, 'low', 3000, LIVE_SYSTEM, liveSchema(), liveUser(body)), body));
+      return json(cleanReport(await callClaude(client, env.REPORT_MODEL, 'medium', 12000, REPORT_SYSTEM, reportSchema(), reportUser(body))));
+    } catch (error) {
+      if (error instanceof Anthropic.RateLimitError) return json({ error: 'ai_busy' }, 429);
+      if (error instanceof Anthropic.AuthenticationError) return json({ error: 'ai_key_invalid' }, 502);
+      if (error instanceof Anthropic.APIError) return json({ error: 'ai_error', status: error.status }, 502);
+      return json({ error: String(error?.message || error).slice(0, 200) }, 502);
+    }
+  },
+};
+
+async function callClaude(client, model, effort, maxTokens, system, schema, userText) {
+  const response = await client.beta.messages.create({
+    model: model || 'claude-opus-5-5',
+    max_tokens: maxTokens,
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default',
+    system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
+    output_config: { effort, format: { type: 'json_schema', schema } },
+    messages: [{ role: 'user', content: userText }],
+  });
+  if (response.stop_reason === 'refusal') throw new Error('refused');
+  if (response.stop_reason === 'max_tokens') throw new Error('truncated');
+  const text = response.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  return JSON.parse(text);
+}
+
+/* ---------------- live director ---------------- */
+
+const LIVE_SYSTEM = `You simulate the audience of a Thai live-commerce stream (TikTok Live / Shopee Live) for a host who is REHEARSING. Every ~15 seconds you receive what the host just said (Thai speech-to-text, may contain recognition errors), performance numbers, the product, the open viewer questions and the host's mission. You reply with JSON.
+
+Your goals, in order:
+1. Realism. Comments must react to what the host actually said in the latest transcript: ask follow-ups about the exact claim, react to a price they just said, ask the question a real buyer would ask next, call out a vague or contradictory claim. Never generic filler when the host said something concrete.
+2. Honesty about performance. The audience mirrors the host. If the host is silent, mumbling, off-topic, or rambling with no product info, viewers get bored, confused or leave ("เงียบจัง", "ขายอะไรคะ", "ไปละ"). If the host is energetic, specific, answers questions and pushes a clear offer, viewers get excited and buy ("CF ค่ะ", "กดตะกร้าแล้ว").
+3. Training value. Questions should make the host practise: price, shipping, sizes/colours/specs for the category, objections (especially on "hard" difficulty: haggling, doubt, "ร้านอื่นถูกกว่า"), and repeat unanswered questions impatiently.
+
+Rules for comments:
+- Write like real Thai live-chat: short (usually 2-12 words), casual, ค่ะ/ครับ/คะ, slang and emoji sometimes, occasional typo is fine.
+- Names: Thai nicknames (มิ้นท์, พี่ปุ้ย, เจ๊หมวย, ...) or handles (nong.ploy, golf1990). Vary them.
+- Never more comments than comment_budget. If comment_budget is 0, return an empty list.
+- For kind "question", fill answer_keywords with 2-5 Thai words the host would naturally say when answering (e.g. for "ส่งฟรีไหม" -> ["ส่งฟรี","ค่าส่ง","ฟรี"]). For other kinds use an empty list.
+- Nothing hateful, sexual or about real people. No URLs.
+
+answered_question_ids: ids of open questions the host clearly answered in the latest transcript.
+
+purchases: new orders in this window. Be strict and realistic: 0 if the host never stated a price or never asked people to buy; at most about 5% of viewers; more right after a clear call to action, during a flash sale, or after an answered buying question.
+
+window_score (0-10, be strict): how well the host performed in THIS window as a live seller. 0-2 silence or nonsense, 3-4 talking but vague/no selling, 5-6 decent product talk but missing offer/CTA/engagement, 7-8 specific benefits + clear offer or CTA + engages chat, 9-10 professional top-seller level.
+
+moves: which core selling moves the host clearly did in the latest transcript (greet newcomers, benefit = concrete benefit/pain point, demo = showing/using the product, proof = reviews/sales numbers/personal use/certification, price, urgency = scarcity/time limit, cta = tell viewers to buy/press basket, engage = ask viewers to type/answer chat/call names).
+
+hint: ONE short Thai coaching line (max ~70 characters) for the teleprompter telling the host the single most valuable thing to do next, based on what is missing (e.g. "ยังไม่บอกราคาเลย ลองเทียบราคาปกติกับราคาไลฟ์", "มีคนถามไซส์ 2 รอบแล้ว ตอบก่อน", "พูดลอย ๆ ไป ลองยกตัวอย่างผลลัพธ์จริง"). Empty string if the host is doing very well and nothing is urgent.`;
+
+function liveSchema() {
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['comments', 'answered_question_ids', 'purchases', 'window_score', 'moves', 'hint'],
+    properties: {
+      comments: {
+        type: 'array',
+        items: {
+          type: 'object', additionalProperties: false,
+          required: ['name', 'text', 'kind', 'answer_keywords'],
+          properties: {
+            name: { type: 'string' },
+            text: { type: 'string' },
+            kind: { type: 'string', enum: ['question', 'reaction', 'hype', 'objection', 'buy', 'bored'] },
+            answer_keywords: { type: 'array', items: { type: 'string' } },
+          },
+        },
+      },
+      answered_question_ids: { type: 'array', items: { type: 'string' } },
+      purchases: { type: 'integer' },
+      window_score: { type: 'number' },
+      moves: {
+        type: 'object', additionalProperties: false, required: MOVE_KEYS,
+        properties: Object.fromEntries(MOVE_KEYS.map((k) => [k, { type: 'boolean' }])),
+      },
+      hint: { type: 'string' },
+    },
+  };
+}
+
+const str = (v, n) => String(v ?? '').slice(0, n);
+
+function liveUser(b) {
+  return [
+    `Category: ${str(b.category, 60)}`,
+    `Pinned product: ${str(b.product?.name, 120)} | live price ${str(b.product?.price, 12)} THB | normal price ${str(b.product?.orig, 12)} THB`,
+    `Other products in basket: ${(b.others || []).slice(0, 9).map((p) => str(p, 80)).join(', ') || '-'}`,
+    `Screen: ${str(b.screen, 20)} | difficulty: ${str(b.difficulty, 10)} | elapsed: ${Math.round(b.elapsed || 0)}s`,
+    `Viewers now: ${b.viewers | 0} | orders so far: ${b.purchases | 0} | comment_budget: ${b.comment_budget | 0}`,
+    `Mission: ${str(b.mission, 160)}`,
+    b.flash ? `FLASH SALE ACTIVE: ${str(b.flash, 160)}` : 'No flash sale right now.',
+    `Performance numbers (last 15s): talking ${b.metrics?.talk ?? '?'}%, voice energy ${b.metrics?.energy ?? '?'}%, current silence ${b.metrics?.silence ?? '?'}s, looking at camera ${b.metrics?.facing ?? '?'}%`,
+    `Moves done earlier in the session: ${str(b.moves_so_far, 200)}`,
+    `Open viewer questions (id: text, seconds waiting):\n${(b.open_questions || []).slice(0, 8).map((q) => `- ${str(q.id, 12)}: ${str(q.text, 120)} (${q.age | 0}s)`).join('\n') || '- none'}`,
+    `Recent chat:\n${(b.recent_comments || []).slice(-10).map((c) => `- ${str(c, 120)}`).join('\n') || '- none'}`,
+    `Host speech, earlier (for context):\n${str(b.transcript_earlier, 2500) || '(nothing)'}`,
+    `Host speech, LATEST window (react to this):\n${str(b.transcript_latest, 2500) || '(the host said nothing audible)'}`,
+  ].join('\n');
+}
+
+function cleanLive(out, body) {
+  const budget = Math.max(0, Math.min(8, body.comment_budget | 0));
+  const openIds = new Set((body.open_questions || []).map((q) => String(q.id)));
+  return {
+    comments: (Array.isArray(out.comments) ? out.comments : []).slice(0, budget).map((c) => ({
+      name: str(c.name, 30) || 'ผู้ชม',
+      text: str(c.text, 140),
+      kind: ['question', 'reaction', 'hype', 'objection', 'buy', 'bored'].includes(c.kind) ? c.kind : 'reaction',
+      answer_keywords: (Array.isArray(c.answer_keywords) ? c.answer_keywords : []).slice(0, 6).map((k) => str(k, 30)),
+    })).filter((c) => c.text),
+    answered_question_ids: (out.answered_question_ids || []).map(String).filter((id) => openIds.has(id)),
+    purchases: Math.max(0, Math.min(Math.ceil((body.viewers | 0) * 0.06) + 1, out.purchases | 0)),
+    window_score: Math.max(0, Math.min(10, Number(out.window_score) || 0)),
+    moves: Object.fromEntries(MOVE_KEYS.map((k) => [k, Boolean(out.moves?.[k])])),
+    hint: str(out.hint, 120),
+  };
+}
+
+/* ---------------- end-of-session report ---------------- */
+
+const REPORT_SYSTEM = `You are a strict, experienced Thai live-commerce coach who trains TikTok Shop and Shopee Live hosts. You review one rehearsal and score it honestly. Your feedback must help a beginner improve; flattering scores are harmful.
+
+Score these six criteria from 0 to 10 using the transcript (Thai speech-to-text; ignore small recognition errors), the viewer-question log, and the measured numbers:
+
+hook - Opening and retention: starts talking within seconds with a reason to stay (pain point, big offer, teaser), greets newcomers, re-hooks people who join later.
+pitch - Product presentation: clear what the product is, concrete benefits tied to a pain point, specific details (size, ingredients, specs, results), demonstration words ("ดูนะ", "ทาให้ดู"). Vague praise ("ดีมาก ๆ") scores low.
+trust - Trust building: reviews, sales numbers, personal experience, certification (อย.), honest answers to doubts/objections. No exaggerated or medical claims.
+offer - Offer and urgency: states the price clearly, anchors it against the normal price, adds gifts/codes, scarcity or a time limit, runs flash sales well.
+close - Closing: explicit calls to action (กดตะกร้า, กดสั่ง, CF), repeated regularly (about every 2-3 minutes in a long session), countdown or confirmation of buyers.
+engage - Audience engagement: answers viewer questions (use the log), calls viewers by name, asks people to type in chat, handles objections calmly.
+
+Calibration (follow it):
+- Mostly silent, mumbling, or talking without selling: 0-2 on most criteria.
+- Talks continuously but vaguely, never states price or CTA: pitch 2-4, offer 0-2, close 0-2.
+- A typical new seller who covers the basics: 4-6.
+- Only give 8+ when you can quote clear evidence from the transcript. 9-10 is top professional level.
+- If the transcript is very short or empty, scores must be very low. Never invent evidence.
+
+For each criterion give a one-sentence Thai reason and a short verbatim quote from the transcript as evidence (empty string if none).
+Then give: 2-3 strengths (Thai, specific), the 3 most important fixes (Thai) each with "say_this" - an example line the host could say next time for THIS product, a rewritten opening hook line (Thai), and a 1-2 sentence Thai summary. Be direct and kind.`;
+
+function reportSchema() {
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['criteria', 'strengths', 'fixes', 'better_hook', 'summary'],
+    properties: {
+      criteria: {
+        type: 'array',
+        items: {
+          type: 'object', additionalProperties: false,
+          required: ['key', 'score', 'reason', 'quote'],
+          properties: {
+            key: { type: 'string', enum: CRITERIA },
+            score: { type: 'number' },
+            reason: { type: 'string' },
+            quote: { type: 'string' },
+          },
+        },
+      },
+      strengths: { type: 'array', items: { type: 'string' } },
+      fixes: {
+        type: 'array',
+        items: {
+          type: 'object', additionalProperties: false,
+          required: ['title', 'why', 'say_this'],
+          properties: { title: { type: 'string' }, why: { type: 'string' }, say_this: { type: 'string' } },
+        },
+      },
+      better_hook: { type: 'string' },
+      summary: { type: 'string' },
+    },
+  };
+}
+
+function reportUser(b) {
+  const m = b.metrics || {};
+  return [
+    `Mode: ${str(b.mode, 20)} | screen: ${str(b.screen, 20)} | difficulty: ${str(b.difficulty, 10)} | duration: ${Math.round(b.duration || 0)}s`,
+    `Category: ${str(b.category, 60)}`,
+    `Products: ${(b.products || []).slice(0, 10).map((p) => `${str(p.name, 80)} (live ${str(p.price, 10)} / normal ${str(p.orig, 10)} THB)`).join('; ')}`,
+    `Measured: talking ${m.talk ?? '?'}% of the time, avg voice energy ${m.energy ?? '?'}%, longest silence ${m.longest_silence ?? '?'}s, silences over 10s: ${m.silences10 ?? '?'}, over 30s: ${m.silences30 ?? '?'}, first words at ${m.first_speech ?? '?'}s, looking at camera ${m.facing ?? '?'}%, smiling ${m.smile ?? '?'}%, filler words per minute ${m.fillers_pm ?? '?'}, transcript characters per minute ${m.chars_pm ?? '?'}`,
+    `Viewers: start ${b.viewers?.start ?? '?'}, peak ${b.viewers?.peak ?? '?'}, end ${b.viewers?.end ?? '?'}; orders: ${b.purchases ?? 0}`,
+    `Mission: ${str(b.mission, 200)}`,
+    `Flash sales / rescue challenges: ${str(b.specials, 600) || 'none'}`,
+    `Viewer questions (time, text, answered?):\n${(b.questions || []).slice(0, 60).map((q) => `- [${str(q.t, 6)}] ${str(q.text, 120)} -> ${q.answered ? 'answered' : 'NOT answered'}`).join('\n') || '- none'}`,
+    `Transcript with timestamps:\n${str(b.transcript, 16000) || '(empty: the speech recognizer heard nothing)'}`,
+  ].join('\n');
+}
+
+function cleanReport(out) {
+  const byKey = {};
+  for (const c of Array.isArray(out.criteria) ? out.criteria : []) {
+    if (CRITERIA.includes(c.key) && !byKey[c.key]) {
+      byKey[c.key] = { score: Math.max(0, Math.min(10, Number(c.score) || 0)), reason: str(c.reason, 300), quote: str(c.quote, 200) };
+    }
+  }
+  return {
+    criteria: byKey,
+    strengths: (out.strengths || []).slice(0, 4).map((s) => str(s, 240)),
+    fixes: (out.fixes || []).slice(0, 4).map((f) => ({ title: str(f.title, 120), why: str(f.why, 300), say_this: str(f.say_this, 300) })),
+    better_hook: str(out.better_hook, 300),
+    summary: str(out.summary, 500),
+  };
+}

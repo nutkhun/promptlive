@@ -1,16 +1,37 @@
-// PromptLive prototype. Everything runs in the browser: camera, mic, face analysis,
-// Thai speech-to-text, the simulated audience, scoring and recording. Nothing is uploaded.
+// PromptLive. Camera, mic, face analysis, Thai speech-to-text, scoring and recording run in the
+// browser. When the server has an AI key, an AI "director" writes audience comments that react to
+// what the host says, coaching hints and the final report; otherwise an offline engine takes over.
+import { CATEGORIES, GENERIC_QUESTIONS, CHAT, NAMES, HANDLES, MOVES, FILLERS } from './data.js';
 
 const CONFIG = {
-  rehearsalMinutes: [15, 20, 25, 30], // user picks one for rehearsal
-  demoMinutes: 2,                     // short option for trying the app
-  liveMaxMinutes: 60,                 // pre-record live cap (adjust later)
-  canvasW: 720,                       // saved video is vertical 9:16
+  rehearsalMinutes: [15, 20, 25, 30],
+  demoMinutes: 2,
+  liveMaxMinutes: 60,
+  maxProducts: 10,
+  canvasW: 720,
   canvasH: 1280,
   videoBitsPerSecond: 2_500_000,
+  aiEverySec: 15,
   mediapipeVersion: '0.10.14',
   faceModel: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
 };
+
+// Score weights (points out of 100), based on the live-selling structure top hosts follow:
+// hook -> product -> trust -> offer/urgency -> close, with engagement and delivery throughout.
+const CRITERIA = [
+  { key: 'hook', name: 'เปิดไลฟ์และดึงคนให้อยู่', weight: 15 },
+  { key: 'pitch', name: 'นำเสนอสินค้าชัดและเจาะจง', weight: 20 },
+  { key: 'trust', name: 'สร้างความน่าเชื่อถือ', weight: 10 },
+  { key: 'offer', name: 'ราคา ข้อเสนอ และความเร่งด่วน', weight: 15 },
+  { key: 'close', name: 'ปิดการขาย / ชวนกดตะกร้า', weight: 15 },
+  { key: 'engage', name: 'คุยและตอบคอมเมนต์ผู้ชม', weight: 15 },
+  { key: 'delivery', name: 'พลังเสียง ความต่อเนื่อง บุคลิกหน้ากล้อง', weight: 10 },
+];
+const CHECKS = [
+  ['greet', 'ทักทาย'], ['benefit', 'จุดเด่น'], ['demo', 'โชว์สินค้า'], ['proof', 'รีวิว/ความน่าเชื่อ'],
+  ['price', 'บอกราคา'], ['urgency', 'เร่งให้ซื้อ'], ['cta', 'ชวนกดตะกร้า'], ['engage', 'คุยกับผู้ชม'],
+];
+const REPEATABLE = new Set(['price', 'cta', 'engage', 'urgency']);
 
 /* ---------------- helpers ---------------- */
 const $ = (s) => document.querySelector(s);
@@ -24,10 +45,14 @@ const fmtTime = (s) => {
   s = Math.max(0, Math.floor(s));
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 };
-const fmtCount = (n) => (n >= 10000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'K' : n.toLocaleString('en-US'));
+const fmtCount = (n) => (n >= 10000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'K' : Math.round(n).toLocaleString('en-US'));
+const fmtK = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'K' : String(Math.round(n)));
+const fmtTh = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'ล้าน' : n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'พัน' : String(Math.round(n)));
+const money = (n) => Math.round(n).toLocaleString('en-US');
+const num = (v) => { const n = Number(String(v ?? '').replace(/[^\d.]/g, '')); return Number.isFinite(n) ? n : 0; };
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage blocked */ } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
 };
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
@@ -35,80 +60,62 @@ const el = (tag, cls, text) => {
   if (text != null) e.textContent = text;
   return e;
 };
+const initialOf = (name) => Array.from(String(name).replace(/^[เแโใไ]/, ''))[0] || '•';
 function weighted(weights) {
   const entries = Object.entries(weights).filter(([, w]) => w > 0);
+  if (!entries.length) return null;
   let r = Math.random() * entries.reduce((s, [, w]) => s + w, 0);
   for (const [k, w] of entries) { if ((r -= w) <= 0) return k; }
   return entries[entries.length - 1][0];
 }
-const wordsRegex = (words) => new RegExp([...words].sort((a, b) => b.length - a.length).join('|'), 'gi');
-const countMatches = (text, re) => (text.match(re) || []).length;
-
-/* ---------------- Thai language data ---------------- */
-const FILLERS = ['เอ่อ', 'อ่า', 'อืม', 'แบบว่า', 'คือแบบ', 'อะไรงี้', 'ประมาณว่า'];
-const CTA_WORDS = ['กดตะกร้า', 'ตะกร้า', 'กดสั่ง', 'สั่งเลย', 'สั่งได้', 'กดซื้อ', 'ซื้อเลย', 'ลิงก์', 'ลิ้งค์',
-  'โค้ดส่วนลด', 'โค้ด', 'ส่วนลด', 'โปรโมชั่น', 'โปร', 'วันนี้เท่านั้น', 'จำนวนจำกัด', 'หมดแล้วหมดเลย', 'รีบเลย', 'ซีเอฟ', 'cf'];
-const FILLER_RE = wordsRegex(FILLERS);
-const CTA_RE = wordsRegex(CTA_WORDS);
-
-const NAMES = ['น้ำหวาน', 'มิ้นท์', 'ต้นข้าว', 'พี่ปุ้ย', 'แนนนี่', 'บอส', 'ฟ้าใส', 'จ๋าจ๋า', 'เจ๊หมวย', 'กอล์ฟ', 'ใบเตย',
-  'พลอยใส', 'โอ๊ต', 'ป้าแดง', 'นุ่นนิ่ม', 'เฟิร์น', 'ตั้มโอ', 'แพรวา', 'บีม', 'ไอซ์', 'ส้มโอ', 'ขนมผิง', 'ปลาทอง', 'ลุงชัย'];
-const HANDLES = ['mint_skincare', 'nong.ploy', 'beauty_jaa', 'golf1990', 'tukta.shop', 'fernn_', 'som_o', 'iceice.th', 'mameaw22'];
-
-const BANK = {
-  hello: ['สวัสดีค่าาา', 'มาแล้วค่ะ', 'สวัสดีครับ', 'เพิ่งเข้ามาค่ะ', 'ดูอยู่นะคะ', 'หวัดดีจ้า', 'มาจากหน้าฟีดค่ะ'],
-  neutral: ['เสียงชัดดีค่ะ', 'ขอดูใกล้ ๆ หน่อยค่ะ', '{product}น่าสนใจนะ', 'ดูอยู่ค่ะ', 'ขอรีวิวหน่อยค่ะ', 'แสงสวยดี', 'ฟังอยู่ค่ะ', 'อธิบายอีกรอบได้ไหมคะ'],
-  hype: ['CF ค่ะ', 'CF 1 ค่ะ', 'CF 2 ชิ้นค่ะ', 'สนใจค่ะ!', 'กดตะกร้าแล้วค่ะ', 'สั่งแล้วนะคะ', 'พูดเก่งมากกก', 'ปังมากแม่',
-    'ของดีจริง ใช้อยู่ค่ะ', '{price} บาทคุ้มมาก', 'ตามมาจากไลฟ์ที่แล้วค่ะ', '❤️❤️❤️', 'สู้ ๆ นะคะ', 'ชอบวิธีพูดมากค่ะ'],
-  bored: ['เงียบจัง', 'ขายอะไรคะเนี่ย', 'พูดดัง ๆ หน่อย', 'ไม่ค่อยได้ยินเลย', 'ไปละนะ', 'ง่วงเลย', 'ยังไม่เข้าเรื่องอีกหรอ'],
-  tough: ['แพงไป ร้านอื่นถูกกว่า', 'ลดได้อีกไหม', 'รีวิวจริงป่าวเนี่ย', 'ใช้แล้วไม่เห็นเหมือนที่พูดเลย', 'ถามไปแล้วไม่ตอบ',
-    'ของปลอมรึเปล่า', 'ขายแต่ของแพง', 'เทียบกับยี่ห้ออื่นแล้วต่างกันยังไง'],
-};
-const GIFTS = [['🌹', 'กุหลาบ'], ['🎁', 'กล่องของขวัญ'], ['💎', 'เพชร'], ['🍦', 'ไอศกรีม'], ['🦄', 'ยูนิคอร์น'], ['🚀', 'จรวด']];
-
-function questionBank() {
-  const p = String(settings.price || '').trim();
-  const prod = settings.product || 'สินค้า';
-  return [
-    { text: 'ราคาเท่าไหร่คะ', kws: ['บาท', 'ราคา', p] },
-    { text: 'ตัวนี้กี่บาทคะแม่ค้า', kws: ['บาท', 'ราคา', p] },
-    { text: 'ส่งต่างจังหวัดไหมคะ', kws: ['ส่ง', 'จังหวัด'] },
-    { text: 'ส่งฟรีไหมคะ', kws: ['ส่งฟรี', 'ฟรี', 'ค่าส่ง'] },
-    { text: 'สั่งวันนี้กี่วันถึงคะ', kws: ['วัน', 'ถึง', 'ส่ง'] },
-    { text: 'ใช้ยังไงคะ', kws: ['ใช้', 'ทา', 'วิธี'] },
-    { text: `${prod}ของแท้ไหมคะ`, kws: ['แท้', 'รับรอง', 'อย'] },
-    { text: 'มีโปรไหมคะวันนี้', kws: ['โปร', 'ลด', 'แถม', 'โค้ด'] },
-    { text: 'มีโค้ดส่วนลดไหมคะ', kws: ['โค้ด', 'ลด', 'โปร'] },
-    { text: 'เก็บเงินปลายทางได้ไหมคะ', kws: ['ปลายทาง', 'เก็บเงิน'] },
-    { text: 'ดีกว่ายี่ห้ออื่นยังไงคะ', kws: ['ดีกว่า', 'ต่าง', 'จุดเด่น', 'พิเศษ'] },
-    { text: 'มีรีวิวลูกค้าไหมคะ', kws: ['รีวิว', 'ลูกค้า'] },
-    { text: 'รับประกันไหมคะ', kws: ['ประกัน', 'เคลม', 'คืน', 'เปลี่ยน'] },
-  ];
+function poisson(lambda) {
+  if (lambda <= 0) return 0;
+  if (lambda > 30) return Math.max(0, Math.round(lambda + Math.sqrt(lambda) * (Math.random() * 2 - 1)));
+  const L = Math.exp(-lambda);
+  let k = 0, p = 1;
+  do { k++; p *= Math.random(); } while (p > L);
+  return k - 1;
 }
-
-const DEFAULT_SCRIPT = `สวัสดีค่ะทุกคน ยินดีต้อนรับเข้าไลฟ์นะคะ ใครเพิ่งเข้ามาพิมพ์ "มาแล้ว" ให้หน่อยค่ะ
-
-ใครผิวหมอง ไม่สดใส ต้องดูตัวนี้เลย เซรั่มวิตามินซีตัวดัง
-
-จุดเด่นที่ 1 เนื้อบางเบา ซึมไว ไม่เหนียวเหนอะหนะ
-จุดเด่นที่ 2 ใช้ต่อเนื่อง 7 วัน ผิวดูกระจ่างใสขึ้น
-จุดเด่นที่ 3 อ่อนโยน ผิวแพ้ง่ายก็ใช้ได้
-
-ราคาปกติ 590 บาท แต่ในไลฟ์นี้เหลือแค่ 299 บาทเท่านั้น!
-กดตะกร้าด้านล่างได้เลยค่ะ ของมีจำนวนจำกัด
-
-ใครมีคำถาม พิมพ์ถามได้เลยนะคะ ตอบทุกคอมเมนต์ค่ะ`;
+const wordsRegex = (words) => new RegExp([...words].sort((a, b) => b.length - a.length).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi');
+const countMatches = (text, re) => (text.match(re) || []).length;
+const FILLER_RE = wordsRegex(FILLERS);
+const MOVE_RE = Object.fromEntries(Object.entries(MOVES).map(([k, w]) => [k, wordsRegex(w)]));
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 
 /* ---------------- settings ---------------- */
 const DEFAULTS = {
-  mode: 'rehearsal', minutes: 15, skin: 'tiktok', difficulty: 'normal',
-  host: 'ร้านผิวใสบายใจ', product: 'เซรั่มวิตามินซี เข้มข้น 30ml', price: '299', orig: '590', productImg: '', script: DEFAULT_SCRIPT,
-  prompter: true, record: true,
+  mode: 'rehearsal', minutes: 15, skin: 'tiktok', difficulty: 'normal', category: 'skincare',
+  host: 'ร้านผิวใสบายใจ', products: null, script: '', prompter: true, record: true,
 };
 let settings = { ...DEFAULTS, ...store.get('pl.settings', {}) };
 if (![CONFIG.demoMinutes, ...CONFIG.rehearsalMinutes].includes(settings.minutes)) settings.minutes = DEFAULTS.minutes;
-if (!['tiktok', 'shopee'].includes(settings.skin)) settings.skin = settings.skin === 'mall' ? 'shopee' : 'tiktok';
-const saveSettings = () => store.set('pl.settings', settings);
+if (!['tiktok', 'shopee'].includes(settings.skin)) settings.skin = 'tiktok';
+if (!CATEGORIES.some((c) => c.id === settings.category)) settings.category = 'skincare';
+if (!Array.isArray(settings.products) || !settings.products.length) {
+  // carry over a single product saved by the earlier version
+  settings.products = settings.product
+    ? [{ name: settings.product, price: num(settings.price), orig: num(settings.orig), img: settings.productImg || '' }]
+    : sampleProducts(settings.category);
+}
+delete settings.product; delete settings.price; delete settings.orig; delete settings.productImg;
+const category = () => CATEGORIES.find((c) => c.id === settings.category) || CATEGORIES[0];
+function sampleProducts(catId) {
+  const cat = CATEGORIES.find((c) => c.id === catId) || CATEGORIES[0];
+  return cat.products.map((p) => ({ name: p.name, price: p.price, orig: p.orig, img: '' }));
+}
+function saveSettings() {
+  if (!store.set('pl.settings', settings)) toastHome('เก็บรูปไม่พอที่ในเบราว์เซอร์ ลองลดจำนวนรูปสินค้า');
+}
+
+/* ---------------- home / setup ---------------- */
+let activeItem = 0;
+let aiAvailable = false;
+
+function toastHome(text) {
+  const t = el('div', 'toast-home', text);
+  document.body.append(t);
+  setTimeout(() => t.remove(), 3200);
+}
 
 function renderHome() {
   $$('.js-livemax').forEach((e) => (e.textContent = CONFIG.liveMaxMinutes));
@@ -129,6 +136,11 @@ function renderHome() {
       c.setAttribute('aria-pressed', String(on));
     });
   });
+  $$('#catGrid .cat').forEach((c) => {
+    const on = c.dataset.cat === settings.category;
+    c.classList.toggle('is-on', on);
+    c.setAttribute('aria-checked', String(on));
+  });
   renderHistory();
 }
 
@@ -140,6 +152,27 @@ function initHome() {
     b.dataset.value = String(m);
     dur.append(b);
   });
+  const grid = $('#catGrid');
+  CATEGORIES.forEach((c) => {
+    const b = el('button', 'cat');
+    b.type = 'button';
+    b.dataset.cat = c.id;
+    b.setAttribute('role', 'radio');
+    b.append(el('span', null, c.emoji), document.createTextNode(c.name));
+    grid.append(b);
+  });
+  grid.addEventListener('click', (e) => {
+    const b = e.target.closest('.cat');
+    if (!b) return;
+    const changed = settings.category !== b.dataset.cat;
+    settings.category = b.dataset.cat;
+    // swap in sample products only if the basket still holds untouched samples
+    if (changed && settings.products.every((p) => !p.img && CATEGORIES.some((c) => c.products.some((s) => s.name === p.name)))) {
+      settings.products = sampleProducts(settings.category);
+      renderBasket();
+    }
+    saveSettings(); renderHome();
+  });
   $$('[data-mode]').forEach((b) => b.addEventListener('click', () => { settings.mode = b.dataset.mode; saveSettings(); renderHome(); }));
   $$('.chips[data-key]').forEach((group) => group.addEventListener('click', (e) => {
     const c = e.target.closest('.chip');
@@ -148,9 +181,9 @@ function initHome() {
     settings[key] = key === 'minutes' ? Number(c.dataset.value) : c.dataset.value;
     saveSettings(); renderHome();
   }));
-  ['host', 'product', 'price', 'orig', 'script'].forEach((id) => {
+  ['host', 'script'].forEach((id) => {
     const input = $('#' + id);
-    input.value = settings[id];
+    input.value = settings[id] || '';
     input.addEventListener('input', () => { settings[id] = input.value; saveSettings(); });
   });
   ['prompter', 'record'].forEach((id) => {
@@ -158,9 +191,177 @@ function initHome() {
     input.checked = !!settings[id];
     input.addEventListener('change', () => { settings[id] = input.checked; saveSettings(); });
   });
-  $('#startBtn').addEventListener('click', openStudio);
-  initImagePicker();
+  initBasket();
+  $('#startBtn').addEventListener('click', () => {
+    const ok = settings.products.filter((p) => p.name.trim());
+    if (!ok.length) { toastHome('ใส่ชื่อสินค้าอย่างน้อย 1 ชิ้นก่อนเริ่ม'); return; }
+    openStudio();
+  });
+  checkAi();
   renderHome();
+}
+
+async function checkAi() {
+  const box = $('#aiStatus');
+  try {
+    const r = await fetch('/api/status', { cache: 'no-store' });
+    const j = r.ok ? await r.json() : { ai: false };
+    aiAvailable = !!j.ai;
+  } catch { aiAvailable = false; }
+  box.classList.toggle('on', aiAvailable);
+  box.textContent = aiAvailable
+    ? '✅ AI ผู้ชมและโค้ชพร้อม: คอมเมนต์จะตอบสนองต่อสิ่งที่คุณพูด และได้รายงานจาก AI'
+    : '⚪ ยังไม่ได้เปิด AI: ใช้โหมดออฟไลน์ คอมเมนต์และคะแนนมาจากระบบในเครื่อง';
+}
+
+/* ---------- basket editor ---------- */
+function initBasket() {
+  renderBasket();
+  $('#addProduct').addEventListener('click', () => {
+    if (settings.products.length >= CONFIG.maxProducts) { toastHome(`ใส่ได้สูงสุด ${CONFIG.maxProducts} ชิ้น`); return; }
+    settings.products.push({ name: '', price: 0, orig: 0, img: '' });
+    activeItem = settings.products.length - 1;
+    saveSettings(); renderBasket();
+    $(`.pitem[data-i="${activeItem}"] .pname`)?.focus();
+  });
+  $('#sampleProducts').addEventListener('click', () => {
+    settings.products = sampleProducts(settings.category);
+    activeItem = 0;
+    saveSettings(); renderBasket();
+  });
+  $('#imgFile').addEventListener('change', (e) => { loadImageFile(e.target.files?.[0], activeItem); e.target.value = ''; });
+  $('#imgCam').addEventListener('change', (e) => { loadImageFile(e.target.files?.[0], activeItem); e.target.value = ''; });
+  // paste an image anywhere on the setup screen -> goes to the active product
+  document.addEventListener('paste', (e) => {
+    if ($('#home').hidden) return;
+    const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith('image/'));
+    if (!item) return;
+    e.preventDefault();
+    loadImageFile(item.getAsFile(), activeItem);
+  });
+}
+
+function renderBasket() {
+  const box = $('#basket');
+  box.replaceChildren();
+  settings.products.forEach((p, i) => {
+    const row = el('div', 'pitem' + (i === activeItem ? ' is-active' : ''));
+    row.dataset.i = String(i);
+    const img = el('button', 'pimg');
+    img.type = 'button';
+    img.title = 'เลือกรูปสินค้า';
+    img.style.backgroundImage = p.img ? `url("${p.img}")` : '';
+    if (!p.img) img.append(document.createTextNode('🛍️'));
+    img.append(el('span', 'pno', String(i + 1)));
+    const fields = el('div', 'pfields');
+    const name = el('input', 'pname');
+    name.placeholder = 'ชื่อสินค้า';
+    name.maxLength = 80;
+    name.value = p.name;
+    name.setAttribute('aria-label', `ชื่อสินค้าชิ้นที่ ${i + 1}`);
+    const prices = el('div', 'prices');
+    const mk = (cls, label, val) => {
+      const l = el('label', null, label);
+      const inp = el('input', cls);
+      inp.inputMode = 'decimal';
+      inp.maxLength = 9;
+      inp.value = val ? String(val) : '';
+      l.append(inp);
+      prices.append(l);
+      return inp;
+    };
+    const price = mk('pprice', 'ราคาไลฟ์ (฿)', p.price);
+    const orig = mk('porig', 'ราคาปกติ (฿)', p.orig);
+    const disc = mk('pdisc', 'ส่วนลด (%)', p.orig > p.price && p.price ? Math.round((1 - p.price / p.orig) * 100) : '');
+    const acts = el('div', 'pimg-actions');
+    [['file', 'เลือกรูป'], ['cam', 'ถ่ายรูป'], ['paste', 'วางรูป'], ['clear', 'ลบรูป']].forEach(([act, label]) => {
+      if (act === 'clear' && !p.img) return;
+      const b = el('button', null, label);
+      b.type = 'button';
+      b.dataset.act = act;
+      acts.append(b);
+    });
+    fields.append(name, prices, acts);
+    const del = el('button', 'pdel', '✕');
+    del.type = 'button';
+    del.setAttribute('aria-label', `ลบสินค้าชิ้นที่ ${i + 1}`);
+    del.hidden = settings.products.length <= 1;
+    row.append(img, fields, del);
+    box.append(row);
+
+    const activate = () => { if (activeItem !== i) { activeItem = i; $$('.pitem').forEach((r) => r.classList.toggle('is-active', r.dataset.i === String(i))); } };
+    row.addEventListener('focusin', activate);
+    row.addEventListener('pointerdown', activate);
+    name.addEventListener('input', () => { p.name = name.value; saveSettings(); });
+    price.addEventListener('input', () => {
+      p.price = num(price.value);
+      disc.value = p.orig > p.price && p.price ? String(Math.round((1 - p.price / p.orig) * 100)) : '';
+      saveSettings();
+    });
+    orig.addEventListener('input', () => {
+      p.orig = num(orig.value);
+      disc.value = p.orig > p.price && p.price ? String(Math.round((1 - p.price / p.orig) * 100)) : '';
+      saveSettings();
+    });
+    disc.addEventListener('input', () => {
+      const d = clamp(num(disc.value), 0, 95) / 100;
+      if (!d) return;
+      if (p.orig > 0) { p.price = Math.round(p.orig * (1 - d)); price.value = String(p.price); }
+      else if (p.price > 0) { p.orig = Math.round(p.price / (1 - d)); orig.value = String(p.orig); }
+      saveSettings();
+    });
+    img.addEventListener('click', () => { activate(); $('#imgFile').click(); });
+    acts.addEventListener('click', async (e) => {
+      const act = e.target.closest('button')?.dataset.act;
+      activate();
+      if (act === 'file') $('#imgFile').click();
+      if (act === 'cam') $('#imgCam').click();
+      if (act === 'clear') { p.img = ''; saveSettings(); renderBasket(); }
+      if (act === 'paste') pasteFromClipboard(i);
+    });
+    del.addEventListener('click', () => {
+      settings.products.splice(i, 1);
+      activeItem = Math.min(activeItem, settings.products.length - 1);
+      saveSettings(); renderBasket();
+    });
+  });
+  $('#addProduct').disabled = settings.products.length >= CONFIG.maxProducts;
+}
+
+async function pasteFromClipboard(i) {
+  try {
+    const items = await navigator.clipboard.read();
+    for (const it of items) {
+      const type = it.types.find((t) => t.startsWith('image/'));
+      if (type) { loadImageFile(await it.getType(type), i); return; }
+    }
+    toastHome('ไม่มีรูปในคลิปบอร์ด ก๊อปรูปหรือแคปหน้าจอก่อน แล้วกดวางอีกครั้ง');
+  } catch {
+    toastHome('เบราว์เซอร์ไม่ให้อ่านคลิปบอร์ด กด Ctrl+V (มือถือ: กดค้างแล้ววาง) แทนได้เลย');
+  }
+}
+
+function loadImageFile(file, i) {
+  if (!file || !settings.products[i]) return;
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    const size = 320;
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = size;
+    const sc = Math.max(size / img.width, size / img.height);
+    const w = img.width * sc, h = img.height * sc;
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, size, size);
+    ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+    settings.products[i].img = cv.toDataURL('image/jpeg', 0.8);
+    URL.revokeObjectURL(url);
+    saveSettings(); renderBasket();
+    toastHome(`ใส่รูปให้สินค้าชิ้นที่ ${i + 1} แล้ว`);
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); toastHome('เปิดรูปนี้ไม่ได้ ลองรูปอื่น'); };
+  img.src = url;
 }
 
 function renderHistory() {
@@ -183,44 +384,6 @@ function renderHistory() {
   $('#historySpark').innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-label="แนวโน้มคะแนน"><polyline points="${xy.map((p) => p.map((n) => n.toFixed(1)).join(',')).join(' ')}"/><circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="3.5"/></svg>`;
 }
 
-function renderThumb() {
-  const t = $('#imgThumb');
-  t.style.backgroundImage = settings.productImg ? `url("${settings.productImg}")` : '';
-  t.textContent = settings.productImg ? '' : '🛍️';
-  $('#imgClear').hidden = !settings.productImg;
-}
-function initImagePicker() {
-  renderThumb();
-  $('#productImg').addEventListener('change', (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const img = new Image();
-    const url = URL.createObjectURL(file);
-    img.onload = () => {
-      // shrink to a small square so it fits in browser storage
-      const size = 320;
-      const cv = document.createElement('canvas');
-      cv.width = cv.height = size;
-      const sc = Math.max(size / img.width, size / img.height);
-      const w = img.width * sc, h = img.height * sc;
-      cv.getContext('2d').drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
-      settings.productImg = cv.toDataURL('image/jpeg', 0.82);
-      URL.revokeObjectURL(url);
-      saveSettings(); renderThumb();
-    };
-    img.src = url;
-    e.target.value = '';
-  });
-  $('#imgClear').addEventListener('click', () => { settings.productImg = ''; saveSettings(); renderThumb(); });
-}
-
-const num = (v) => { const n = Number(String(v).replace(/[^\d.]/g, '')); return Number.isFinite(n) ? n : 0; };
-const fmtK = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'K' : String(Math.round(n)));
-const fmtTh = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'ล้าน' : n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'พัน' : String(Math.round(n)));
-const bind = (key, val) => S.ui?.querySelectorAll(`[data-bind="${key}"]`).forEach((e) => (e.textContent = val));
-const uiq = (sel) => S.ui.querySelector(sel);
-const initialOf = (name) => Array.from(String(name).replace(/^[เแโใไ]/, ''))[0] || '•';
-
 /* ---------------- screens ---------------- */
 function showScreen(id) {
   ['home', 'studio', 'result'].forEach((s) => ($('#' + s).hidden = s !== id));
@@ -230,71 +393,53 @@ function showScreen(id) {
 
 /* ---------------- session state ---------------- */
 let S = {};
+const rehearsal = () => settings.mode === 'rehearsal';
 const elapsed = () => (S.t0 == null ? 0 : (performance.now() - S.t0) / 1000);
-const newBucket = () => ({ aN: 0, speakN: 0, eSum: 0, faceN: 0, seen: 0, facing: 0, smile: 0 });
+const newBucket = () => ({ aN: 0, speakN: 0, eSum: 0, faceN: 0, seen: 0, facing: 0, smile: 0, chars: 0 });
 const sensor = (k, state) => { const li = $(`#sensors li[data-k="${k}"]`); if (li) li.dataset.state = state; };
-
-function renderStatus(t) {
-  const box = S.ui?.querySelector('.js-status');
-  if (!box) return;
-  box.replaceChildren();
-  if (S.recOn) box.append(el('span', 'rec', '● REC '));
-  const limit = S.limit || (settings.mode === 'rehearsal' ? settings.minutes : CONFIG.liveMaxMinutes) * 60;
-  box.append(document.createTextNode(settings.mode === 'rehearsal'
-    ? `${fmtTime(t)} · เหลือ ${fmtTime(limit - t)}`
-    : (limit - t <= 60 ? `${fmtTime(t)} · เหลือ ${fmtTime(limit - t)}` : fmtTime(t))));
-}
+const bind = (key, val) => S.ui?.querySelectorAll(`[data-bind="${key}"]`).forEach((e) => (e.textContent = val));
+const uiq = (sel) => S.ui.querySelector(sel);
+const products = () => settings.products.filter((p) => p.name.trim());
+const pinned = () => products()[S.pin] || products()[0];
+const lastMove = (k) => { const a = S.moves?.[k]; return a && a.length ? a[a.length - 1] : -Infinity; };
 
 async function openStudio() {
-  S = { t0: null, finals: [], interim: '', srResults: 0 };
+  S = { t0: null, finals: [], interim: '', srResults: 0, pin: 0 };
   showScreen('studio');
   const frame = $('#frame');
   frame.className = `frame skin-${settings.skin} mode-${settings.mode}`;
-  document.querySelector('.side').classList.toggle('mode-live-side', settings.mode === 'live');
+  document.querySelector('.side').classList.toggle('mode-live-side', !rehearsal());
   $$('.ui').forEach((u) => (u.hidden = u.dataset.skin !== settings.skin));
   S.ui = $(`.ui[data-skin="${settings.skin}"]`);
   const host = settings.host.trim() || 'ร้านของฉัน';
-  const price = num(settings.price), orig = num(settings.orig);
   S.ui.querySelectorAll('.js-host').forEach((e) => (e.textContent = host));
   S.ui.querySelectorAll('.js-host-av').forEach((e) => (e.textContent = initialOf(host)));
-  S.ui.querySelectorAll('.js-product').forEach((e) => (e.textContent = settings.product.trim() || 'สินค้าของฉัน'));
-  S.ui.querySelectorAll('.js-price').forEach((e) => (e.textContent = price.toLocaleString('en-US')));
-  S.ui.querySelectorAll('.js-price-int').forEach((e) => (e.textContent = price.toLocaleString('en-US')));
-  S.ui.querySelectorAll('.js-orig').forEach((e) => (e.textContent = orig > price ? `฿${orig.toLocaleString('en-US')}.00` : ''));
-  S.ui.querySelectorAll('.js-off').forEach((e) => (e.textContent = orig > price ? `-${Math.round((1 - price / orig) * 100)}%` : ''));
-  S.ui.querySelectorAll('.js-pimg').forEach((e) => {
-    e.style.backgroundImage = settings.productImg ? `url("${settings.productImg}")` : '';
-    e.dataset.emoji = settings.productImg ? '' : '1';
-  });
-  S.ui.querySelectorAll('.js-pimg').forEach((e) => {
-    [...e.childNodes].filter((n) => n.nodeType === 3).forEach((n) => n.remove());
-    if (!settings.productImg) e.append(document.createTextNode('🛍️'));
-  });
-  S.likes = 800 + Math.floor(Math.random() * 3000);
-  S.shares = Math.floor(Math.random() * 20);
-  S.viewed = 0;
-  S.viewers = 0;
-  S.gifters = {};
-  S.recOn = false;
+  S.ui.querySelectorAll('.js-bagcount').forEach((e) => (e.textContent = String(products().length)));
+  S.likes = 300 + Math.floor(Math.random() * 1500);
+  S.shares = Math.floor(Math.random() * 8);
+  S.viewers = 0; S.viewed = 0; S.gifters = {}; S.recOn = false; S.purchases = 0; S.flash = null;
+  renderPinned();
   bind('likesK', fmtK(S.likes)); bind('likesTh', fmtTh(S.likes)); bind('shares', String(S.shares));
   bind('viewers', '0'); bind('viewed', '0');
   S.ui.querySelectorAll('.js-comments, .js-gifts, .js-hearts, .js-gifters').forEach((e) => e.replaceChildren());
   S.ui.querySelectorAll('.js-toast').forEach((e) => (e.hidden = true));
+  $('#pinCtl').hidden = products().length < 2;
   renderStatus(0);
-  $('#coach').hidden = true;
   $('#liveTranscript').replaceChildren(el('span', 'muted', 'ยังไม่มีข้อความ'));
-  ['cam', 'mic', 'face', 'speech', 'rec'].forEach((k) => sensor(k, 'wait'));
+  ['cam', 'mic', 'face', 'speech', 'rec', 'ai'].forEach((k) => sensor(k, 'wait'));
   if (!settings.record) sensor('rec', 'off');
-  setupPrompter();
+  sensor('ai', aiAvailable && rehearsal() ? 'ok' : 'off');
+  $('#aiLiveNote').textContent = rehearsal() ? (aiAvailable ? 'AI กำลังฟังและเขียนคอมเมนต์ตามที่คุณพูด' : 'โหมดออฟไลน์: คอมเมนต์จากระบบในเครื่อง') : '';
+  setupCoachPanel();
   $('#ready').hidden = false;
   $('#goBtn').disabled = true;
-  $('#goBtn').textContent = settings.mode === 'rehearsal' ? 'เริ่มซ้อม' : 'เริ่มไลฟ์ (เริ่มอัดทันที)';
+  $('#goBtn').textContent = rehearsal() ? 'เริ่มซ้อม' : 'เริ่มไลฟ์ (เริ่มอัดทันที)';
   $('#readyMsg').textContent = 'กำลังเปิดกล้องและไมโครโฟน...';
   updateSide();
   try {
     await startCamera();
     sensor('cam', 'ok'); sensor('mic', 'ok');
-    $('#readyMsg').textContent = 'จัดกล้องให้เห็นหน้าชัด ๆ อยู่กลางจอ แสงอยู่ด้านหน้า แล้วกดเริ่ม';
+    $('#readyMsg').textContent = 'จัดกล้องให้เห็นหน้าชัด ๆ แสงอยู่ด้านหน้า แล้วกดเริ่ม';
     $('#goBtn').disabled = false;
   } catch (err) {
     sensor('cam', 'off'); sensor('mic', 'off');
@@ -303,6 +448,45 @@ async function openStudio() {
   }
   loadFace();
   if (!SR) sensor('speech', 'off');
+}
+
+function renderPinned() {
+  const list = products();
+  const p = pinned();
+  if (!p) return;
+  const price = num(p.price), orig = num(p.orig);
+  const flash = S.flash?.active && S.flash.type === 'flash' ? S.flash : null;
+  const shown = flash ? flash.price : price;
+  S.ui.querySelectorAll('.js-product').forEach((e) => (e.textContent = p.name));
+  S.ui.querySelectorAll('.js-price, .js-price-int').forEach((e) => (e.textContent = money(shown)));
+  const base = Math.max(orig, flash ? price : 0);
+  S.ui.querySelectorAll('.js-orig').forEach((e) => (e.textContent = base > shown ? `฿${money(base)}.00` : ''));
+  S.ui.querySelectorAll('.js-off').forEach((e) => (e.textContent = base > shown ? `-${Math.round((1 - shown / base) * 100)}%` : ''));
+  S.ui.querySelectorAll('.js-pno').forEach((e) => (e.textContent = String(S.pin + 1)));
+  S.ui.querySelectorAll('.js-pimg').forEach((e) => {
+    e.style.backgroundImage = p.img ? `url("${p.img}")` : '';
+    [...e.childNodes].filter((n) => n.nodeType === 3).forEach((n) => n.remove());
+    if (!p.img) e.append(document.createTextNode(category().emoji));
+  });
+  const tag = S.ui.querySelector('.js-flashtag');
+  if (tag) {
+    tag.classList.toggle('flash', !!flash);
+    tag.textContent = flash ? `⚡ FLASH ${fmtTime(flash.end - elapsed())}` : 'LIVE';
+  }
+  const spf = S.ui.querySelector('.js-spflash');
+  if (spf) { spf.hidden = !flash; if (flash) spf.textContent = `⚡ Flash Sale ${fmtTime(flash.end - elapsed())}`; }
+  S.ui.querySelectorAll('.js-sold').forEach((e) => (e.textContent = S.purchases ? ` · ขายแล้ว ${S.purchases}` : ''));
+  $('#pinNum').textContent = `${S.pin + 1}/${list.length}`;
+}
+
+function renderStatus(t) {
+  const box = S.ui?.querySelector('.js-status');
+  if (!box) return;
+  box.replaceChildren();
+  if (S.recOn) box.append(el('span', 'rec', '● REC '));
+  const limit = S.limit || (rehearsal() ? settings.minutes : CONFIG.liveMaxMinutes) * 60;
+  box.append(document.createTextNode(rehearsal() || limit - t <= 60
+    ? `${fmtTime(t)} · เหลือ ${fmtTime(limit - t)}` : fmtTime(t)));
 }
 
 function cameraErrorText(err) {
@@ -320,7 +504,6 @@ async function startCamera() {
   if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('no media'), { name: 'NoMedia' });
   S.stream = await navigator.mediaDevices.getUserMedia({
     video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
-    // auto gain off so loudness reflects how the speaker actually projects
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false },
   });
   const cam = $('#cam');
@@ -330,7 +513,7 @@ async function startCamera() {
 
 function stopMedia() {
   S.stream?.getTracks().forEach((t) => t.stop());
-  try { S.ac?.close(); } catch { /* already closed */ }
+  try { S.ac?.close(); } catch { /* closed */ }
   S.wake?.release?.().catch(() => {});
   $('#cam').srcObject = null;
 }
@@ -346,19 +529,14 @@ function loadFace() {
       const v = CONFIG.mediapipeVersion;
       const mp = await import(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${v}/vision_bundle.mjs`);
       const fileset = await mp.FilesetResolver.forVisionTasks(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${v}/wasm`);
-      const opts = (delegate) => ({
-        baseOptions: { modelAssetPath: CONFIG.faceModel, delegate },
-        runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: true,
-      });
+      const opts = (delegate) => ({ baseOptions: { modelAssetPath: CONFIG.faceModel, delegate }, runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: true });
       try { faceLm = await mp.FaceLandmarker.createFromOptions(fileset, opts('GPU')); }
       catch { faceLm = await mp.FaceLandmarker.createFromOptions(fileset, opts('CPU')); }
       sensor('face', 'ok');
     } catch (e) {
       console.warn('Face analysis unavailable', e);
       sensor('face', 'off');
-    } finally {
-      faceLoading = null;
-    }
+    } finally { faceLoading = null; }
   })();
 }
 
@@ -369,7 +547,7 @@ function sampleFace() {
   try { r = faceLm.detectForVideo(cam, performance.now()); } catch { return; }
   const b = S.bucket;
   b.faceN++;
-  if (!r.faceLandmarks?.length) return; // no face counts as not looking
+  if (!r.faceLandmarks?.length) return;
   b.seen++;
   const lm = r.faceLandmarks[0];
   const nose = lm[1], L = lm[234], R = lm[454];
@@ -384,7 +562,7 @@ function sampleFace() {
   if ((g('mouthSmileLeft') + g('mouthSmileRight')) / 2 > 0.35) b.smile++;
 }
 
-/* ---------------- audio energy ---------------- */
+/* ---------------- voice detection ---------------- */
 function initAudio() {
   try {
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -392,9 +570,12 @@ function initAudio() {
     S.ac.resume?.();
     const src = S.ac.createMediaStreamSource(S.stream);
     S.an = S.ac.createAnalyser();
-    S.an.fftSize = 1024;
+    S.an.fftSize = 2048;
     src.connect(S.an);
     S.abuf = new Float32Array(S.an.fftSize);
+    S.fbuf = new Float32Array(S.an.frequencyBinCount);
+    const hz = S.ac.sampleRate / S.an.fftSize;
+    S.band = [Math.floor(300 / hz), Math.ceil(3400 / hz), Math.floor(80 / hz), Math.ceil(8000 / hz)];
     S.floor = -60;
   } catch (e) {
     console.warn(e);
@@ -403,23 +584,31 @@ function initAudio() {
   }
 }
 
+// Counts a frame as speech only when it is loud enough, above the room noise, and most of its
+// energy sits in the human voice band. A fan or music in the room no longer counts as talking.
 function sampleAudio() {
   if (!S.an) return;
   S.an.getFloatTimeDomainData(S.abuf);
   let sum = 0;
   for (let i = 0; i < S.abuf.length; i++) sum += S.abuf[i] * S.abuf[i];
   const db = 20 * Math.log10(Math.sqrt(sum / S.abuf.length) + 1e-9);
-  // adaptive noise floor: drops fast to quiet moments, creeps up slowly
-  if (db < S.floor) S.floor = lerp(S.floor, db, 0.3); else S.floor += 0.015;
+  S.an.getFloatFrequencyData(S.fbuf);
+  let band = 0, all = 0;
+  for (let i = S.band[2]; i <= S.band[3] && i < S.fbuf.length; i++) {
+    const p = Math.pow(10, S.fbuf[i] / 10);
+    all += p;
+    if (i >= S.band[0] && i <= S.band[1]) band += p;
+  }
+  const ratio = all > 0 ? band / all : 0;
+  if (db < S.floor) S.floor = lerp(S.floor, db, 0.3); else S.floor += 0.01;
   S.floor = Math.max(S.floor, -90);
   const above = db - S.floor;
   const b = S.bucket;
   b.aN++;
-  if (above > 10) { b.speakN++; b.eSum += clamp((above - 10) / 28); }
+  if (above > 12 && db > -58 && ratio > 0.5) { b.speakN++; b.eSum += clamp((above - 12) / 30); }
 }
 
 /* ---------------- Thai speech recognition ---------------- */
-const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 function startSpeech() {
   if (!SR) return;
   try {
@@ -439,16 +628,12 @@ function startSpeech() {
       renderLiveTranscript();
     };
     rec.onerror = (e) => {
-      if (['not-allowed', 'service-not-allowed', 'language-not-supported'].includes(e.error)) { S.srDead = true; sensor('speech', 'off'); }
+      if (['not-allowed', 'service-not-allowed', 'language-not-supported', 'network', 'audio-capture'].includes(e.error)) { S.srDead = true; sensor('speech', 'off'); }
     };
-    rec.onend = () => {
-      if (S.listening && !S.srDead) setTimeout(() => { try { rec.start(); } catch { /* already started */ } }, 250);
-    };
+    rec.onend = () => { if (S.listening && !S.srDead) setTimeout(() => { try { rec.start(); } catch { /* running */ } }, 250); };
     rec.start();
     S.rec = rec;
-  } catch {
-    sensor('speech', 'off');
-  }
+  } catch { sensor('speech', 'off'); }
 }
 
 function onFinal(txt) {
@@ -457,20 +642,44 @@ function onFinal(txt) {
   S.srResults++;
   sensor('speech', 'ok');
   S.finals.push({ t, text: txt });
-  if (countMatches(txt, CTA_RE)) S.lastCtaAt = t;
+  if (S.bucket) S.bucket.chars += txt.replace(/\s/g, '').length;
+  detectMoves(txt, t);
   const f = countMatches(txt, FILLER_RE);
-  if (f) { S.recentFillerAt = t; S.recentFillers += f; }
+  if (f) S.fillers += f;
   for (const q of S.pending) {
-    if (q.answered || t - q.t > 45) continue;
-    if (q.kws.some((k) => k && txt.includes(k))) {
-      q.answered = true;
-      q.el?.classList.add('answered');
-      S.boostAt = t;
-    }
+    if (q.answered || t - q.t > 60) continue;
+    if (q.kws.some((k) => k && txt.toLowerCase().includes(k.toLowerCase()))) markAnswered(q, t);
   }
   for (const n of S.recentNames) {
-    if (txt.includes(n)) { S.shoutouts++; S.boostAt = t; S.recentNames.delete(n); }
+    if (txt.includes(n)) { S.shoutouts++; S.boostAt = t; S.recentNames.delete(n); recordMove('engage', t); }
   }
+}
+
+function detectMoves(txt, t) {
+  const low = txt.toLowerCase();
+  for (const k of Object.keys(MOVE_RE)) {
+    MOVE_RE[k].lastIndex = 0;
+    if (MOVE_RE[k].test(low)) recordMove(k, t);
+  }
+  const price = String(num(pinned()?.price) || '');
+  if (price && low.includes(price)) recordMove('price', t);
+}
+
+function recordMove(k, t) {
+  if (!S.moves[k]) S.moves[k] = [];
+  const a = S.moves[k];
+  if (!a.length || t - a[a.length - 1] > 3) a.push(t);
+  if (k === 'cta') S.ctaBoostUntil = t + 15;
+  if (k === 'price') S.priceBoostUntil = t + 20;
+  renderChecks();
+}
+
+function markAnswered(q, t) {
+  if (q.answered) return;
+  q.answered = true;
+  q.el?.classList.add('answered');
+  S.boostAt = t;
+  recordMove('engage', t);
 }
 
 function renderLiveTranscript() {
@@ -482,26 +691,105 @@ function renderLiveTranscript() {
   if (S.interim) box.append(el('p', 'interim', S.interim));
 }
 
-/* ---------------- teleprompter ---------------- */
-function setupPrompter() {
-  const script = settings.script.trim() || `${settings.product} ราคา ${settings.price} บาท`;
-  $('#prompterText').replaceChildren(...script.split(/\n+/).map((p) => el('p', null, p)));
+/* ---------------- coach panel: missions, checklist, hints, notes ---------------- */
+function pickMission() {
+  const d = settings.difficulty;
+  const short = settings.minutes <= CONFIG.demoMinutes;
+  const opts = [
+    { type: 'viewers', target: { easy: 80, normal: 150, hard: 250 }[d], label: (n) => `ทำยอดผู้ชมให้ถึง ${n} คน` },
+    { type: 'orders', target: { easy: 5, normal: 10, hard: 20 }[d], label: (n) => `ปิดการขายให้ได้ ${n} ชิ้น` },
+    { type: 'answers', target: { easy: 3, normal: 5, hard: 8 }[d], label: (n) => `ตอบคำถามผู้ชมให้ได้ ${n} ข้อ` },
+  ];
+  const m = pick(opts);
+  if (short) m.target = Math.max(2, Math.ceil(m.target * (m.type === 'viewers' ? 0.4 : 0.35)));
+  return { ...m, text: m.label(m.target), done: false };
+}
+
+function missionProgress() {
+  const m = S.mission;
+  if (!m) return 0;
+  if (m.type === 'viewers') return S.peakViewers || 0;
+  if (m.type === 'orders') return S.purchases || 0;
+  return (S.pending || []).filter((q) => q.answered).length;
+}
+
+function setupCoachPanel() {
+  const list = products();
+  const notes = settings.script.trim()
+    || list.map((p) => `• ${p.name}: ราคาไลฟ์ ฿${money(num(p.price))}${num(p.orig) > num(p.price) ? ` (ปกติ ฿${money(num(p.orig))})` : ''}`).join('\n')
+    + '\n\nเริ่มด้วยประโยคดึงคน → บอกจุดเด่น → โชว์สินค้า → รีวิว → บอกราคา → เร่ง → ชวนกดตะกร้า';
+  $('#prompterText').replaceChildren(...notes.split(/\n+/).map((p) => el('p', null, p)));
   S.tpOffset = 0;
   S.tpSpeed = store.get('pl.tpSpeed', 1);
   S.tpPlaying = false;
   $('#prompterText').style.transform = 'translateY(0)';
   $('#prompter').hidden = !settings.prompter;
   $('#tpShow').hidden = true;
-  $('#frame').classList.toggle('no-prompter', !settings.prompter);
+  $('#hintBox').hidden = true;
+  $('#specialBox').hidden = true;
+  $('#missionBox').classList.remove('done');
+  S.mission = rehearsal() ? pickMission() : null;
+  $('#missionText').textContent = S.mission ? `ภารกิจ: ${S.mission.text}` : '';
+  $('#missionNum').textContent = S.mission ? `0/${S.mission.target}` : '';
+  $('#missionFill').style.width = '0%';
+  S.moves = {};
+  renderChecks();
   renderTp();
 }
+
+function renderChecks() {
+  const box = $('#checks');
+  if (!box || !S.moves) return;
+  const t = elapsed();
+  box.replaceChildren(...CHECKS.map(([k, label]) => {
+    const last = lastMove(k);
+    const c = el('span', null, label);
+    if (last > -Infinity) c.classList.add('on');
+    if (REPEATABLE.has(k) && last > -Infinity && t - last > 150) c.classList.replace('on', 'stale');
+    return c;
+  }));
+}
+
+function showHint(text, source) {
+  if (!rehearsal() || !text) return;
+  const t = elapsed();
+  if (text === S.lastHint && t - S.lastHintAt < 60) return;
+  S.lastHint = text; S.lastHintAt = t; S.hintUntil = t + 9;
+  S.hints.push({ t, text, source });
+  $('#hintText').textContent = text;
+  const box = $('#hintBox');
+  box.hidden = false;
+  box.style.animation = 'none'; void box.offsetWidth; box.style.animation = '';
+}
+
+function localHint(t) {
+  if (t < 6 || t < S.hintUntil + 4) return;
+  const sil = silenceRun();
+  if (sil >= 4) return showHint('อย่าเงียบ! เล่าจุดเด่นสินค้าอีกข้อ หรืออ่านคอมเมนต์ออกเสียง', 'local');
+  const q = S.pending.find((x) => !x.answered && t - x.t > 10 && t - x.t < 60);
+  if (q && S.srResults > 0) return showHint(`ตอบคำถาม “${q.text}” ก่อนเลย พร้อมเรียกชื่อคนถาม`, 'local');
+  if (S.viewersTrend < -0.15 && S.P < 0.4) return showHint('คนกำลังออก! ถามให้พิมพ์ตอบ เช่น “ใครเคยใช้พิมพ์ 1”', 'local');
+  const last = S.timeline.slice(-8);
+  const spk = last.filter((x) => x.talk >= 0.3);
+  if (spk.length >= 4 && avg(spk.map((x) => x.energy)) < 0.2) return showHint('เพิ่มพลังเสียง พูดให้ดังและมีจังหวะขึ้นอีกนิด', 'local');
+  const fv = S.timeline.slice(-6).map((x) => x.facing).filter((v) => v != null);
+  if (fv.length >= 4 && avg(fv) < 0.35) return showHint('มองกล้องด้วย ผู้ชมอยู่ตรงเลนส์', 'local');
+  if (S.srResults === 0) return; // the rest needs the transcript
+  if (t > 25 && lastMove('greet') === -Infinity) return showHint('ทักทายคนที่เพิ่งเข้ามา เรียกชื่อจากคอมเมนต์', 'local');
+  if (t > 60 && lastMove('price') === -Infinity) return showHint('ยังไม่บอกราคาเลย เทียบราคาปกติกับราคาไลฟ์ให้ชัด', 'local');
+  if (t > 75 && lastMove('benefit') === -Infinity) return showHint('บอกจุดเด่นที่แก้ปัญหาลูกค้า ให้เจาะจง ไม่ใช่แค่ “ดีมาก”', 'local');
+  if (t > 90 && t - lastMove('cta') > 120) return showHint('ชวนกดตะกร้าตอนนี้เลย บอกว่ากดตรงไหน สินค้าเบอร์อะไร', 'local');
+  if (t > 100 && lastMove('demo') === -Infinity) return showHint('โชว์สินค้าให้ดูใกล้ ๆ หรือลองใช้ให้ดูเลย', 'local');
+  if (t > 130 && lastMove('proof') === -Infinity) return showHint('เพิ่มความน่าเชื่อ เล่ารีวิวลูกค้าหรือยอดขาย', 'local');
+}
+
 function renderTp() {
   $('#tpSpeed').textContent = `${S.tpSpeed}x`;
   $('#tpPlay').textContent = S.tpPlaying ? '⏸' : '▶';
 }
 function startPrompter() {
   if (!settings.prompter) return;
-  S.tpPlaying = true;
+  S.tpPlaying = !rehearsal(); // in rehearsal notes stay put until the host scrolls them
   renderTp();
   let last = performance.now();
   const step = (now) => {
@@ -510,7 +798,7 @@ function startPrompter() {
     last = now;
     if (S.tpPlaying) {
       const max = Math.max(0, $('#prompterText').scrollHeight - $('#prompterView').clientHeight * 0.45);
-      S.tpOffset = Math.min(max, S.tpOffset + 16 * S.tpSpeed * dt);
+      S.tpOffset = Math.min(max, S.tpOffset + 14 * S.tpSpeed * dt);
       $('#prompterText').style.transform = `translateY(${-S.tpOffset}px)`;
     }
     S.tpRaf = requestAnimationFrame(step);
@@ -524,8 +812,16 @@ function initPrompterControls() {
   const setSpeed = (d) => { S.tpSpeed = Math.round(clamp(S.tpSpeed + d, 0.25, 3) * 100) / 100; store.set('pl.tpSpeed', S.tpSpeed); renderTp(); };
   $('#tpSlower').addEventListener('click', () => setSpeed(-0.25));
   $('#tpFaster').addEventListener('click', () => setSpeed(0.25));
-  $('#tpHide').addEventListener('click', () => { $('#prompter').hidden = true; $('#tpShow').hidden = false; $('#frame').classList.add('no-prompter'); });
-  $('#tpShow').addEventListener('click', () => { $('#prompter').hidden = false; $('#tpShow').hidden = true; $('#frame').classList.remove('no-prompter'); });
+  $('#tpHide').addEventListener('click', () => { $('#prompter').hidden = true; $('#tpShow').hidden = false; });
+  $('#tpShow').addEventListener('click', () => { $('#prompter').hidden = false; $('#tpShow').hidden = true; });
+  $('#pinPrev').addEventListener('click', () => switchPin(-1));
+  $('#pinNext').addEventListener('click', () => switchPin(1));
+}
+function switchPin(d) {
+  const n = products().length;
+  if (n < 2) return;
+  S.pin = (S.pin + d + n) % n;
+  renderPinned();
 }
 
 /* ---------------- recording (clean camera only, vertical) ---------------- */
@@ -535,7 +831,6 @@ function pickMime() {
     'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
   return list.find((t) => { try { return MediaRecorder.isTypeSupported(t); } catch { return false; } }) ?? '';
 }
-
 function startRecording() {
   const mime = pickMime();
   if (mime === null) { sensor('rec', 'off'); return; }
@@ -557,18 +852,14 @@ function startRecording() {
   };
   draw();
   const out = new MediaStream([...cv.captureStream(30).getVideoTracks(), ...S.stream.getAudioTracks()]);
-  try {
-    S.recorder = new MediaRecorder(out, { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: CONFIG.videoBitsPerSecond });
-  } catch {
-    try { S.recorder = new MediaRecorder(out); } catch { S.recording = false; sensor('rec', 'off'); return; }
-  }
+  try { S.recorder = new MediaRecorder(out, { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: CONFIG.videoBitsPerSecond }); }
+  catch { try { S.recorder = new MediaRecorder(out); } catch { S.recording = false; sensor('rec', 'off'); return; } }
   S.chunks = [];
   S.recorder.ondataavailable = (e) => { if (e.data && e.data.size) S.chunks.push(e.data); };
   S.recorder.start(1000);
   sensor('rec', 'ok');
   S.recOn = true;
 }
-
 function stopRecording() {
   return new Promise((resolve) => {
     const r = S.recorder;
@@ -597,30 +888,35 @@ function countdown() {
 
 async function go() {
   $('#ready').hidden = true;
-  initAudio();          // inside the click so audio is allowed to start
+  initAudio();
   S.listening = true;
   startSpeech();
   await countdown();
   beginSession();
 }
 
+const DIFF = {
+  easy: { flow: 1.1, leave: 0.8, start: 10 },
+  normal: { flow: 0.8, leave: 1, start: 5 },
+  hard: { flow: 0.55, leave: 1.3, start: 3 },
+};
+
 function beginSession() {
   Object.assign(S, {
     running: true, t0: performance.now(), timeline: [], bucket: newBucket(),
-    mood: settings.mode === 'rehearsal' ? 0.35 : 0, moodLine: [], viewers: 0,
-    pending: [], recentNames: new Set(), asked: 0, shoutouts: 0, gifts: 0, cart: 0, cues: [],
-    lastCueAt: -99, lastCtaAt: 0, ctaCuedAt: -99, praiseAt: -99, lastQuestionAt: -99, boostAt: -99,
-    recentFillerAt: -99, recentFillers: 0, lastSecond: 0, tick: 0, comments: 0,
+    P: 0.3, Pai: null, PaiAt: -99, boost: 0, goodStreak: 0, badStreak: 0, viewersTrend: 0,
+    pending: [], recentNames: new Set(), shoutouts: 0, gifts: 0, comments: 0, chat: [],
+    fillers: 0, hints: [], lastHint: '', lastHintAt: -99, hintUntil: 0, boostAt: -99,
+    ctaBoostUntil: -1, priceBoostUntil: -1, lastSecond: 0, tick: 0, lastJoinAt: -9,
+    specials: [], lastSpecialEnd: -999, aiQueue: [], aiPurchases: [], aiBusy: false, aiLast: 0,
+    aiFails: 0, aiCalls: 0, aiTranscriptMark: 0, peakViewers: 0, viewerLog: [],
   });
-  S.limit = (settings.mode === 'rehearsal' ? settings.minutes : CONFIG.liveMaxMinutes) * 60;
+  S.limit = (rehearsal() ? settings.minutes : CONFIG.liveMaxMinutes) * 60;
+  S.viewers = rehearsal() ? DIFF[settings.difficulty].start : 0;
   if (settings.record) startRecording();
   navigator.wakeLock?.request('screen').then((w) => (S.wake = w)).catch(() => {});
   S.timerId = setInterval(tick, 100);
-  if (settings.mode === 'rehearsal') {
-    S.viewers = baseViewers() * 0.25;
-    introMessages();
-    scheduleComment(1200);
-  }
+  if (rehearsal()) introMessages();
   startPrompter();
 }
 
@@ -635,68 +931,130 @@ function tick() {
 
 function onSecond(t) {
   const b = S.bucket;
+  const talkRaw = b.aN ? b.speakN / b.aN : 0;
   S.timeline.push({
-    speak: b.aN ? b.speakN / b.aN : 0,
+    talkRaw,
+    talk: talkRaw,
     energy: b.speakN ? b.eSum / b.speakN : 0,
     facing: b.faceN ? b.facing / b.faceN : null,
     smile: b.faceN ? b.smile / b.faceN : null,
     seen: b.faceN ? b.seen / b.faceN : null,
+    chars: b.chars,
+    viewers: S.viewers,
   });
   S.bucket = newBucket();
+  verifySpeech();
   const left = S.limit - t;
   renderStatus(t);
-  if (settings.mode === 'rehearsal') {
-    updateMood(t);
+  if (rehearsal()) {
+    updatePerformance(t);
     updateViewers(t);
-    heartsAndGifts();
-    coachTick(t);
-    S.moodLine.push(S.mood);
+    audienceActions(t);
+    updateSpecials(t);
+    updateMission();
+    localHint(t);
+    if (t > S.hintUntil) $('#hintBox').hidden = true;
+    if (S.tick % 50 === 0) renderChecks();
+    maybeCallAi(t);
   }
+  S.timeline[S.timeline.length - 1].P = S.P || 0;
   updateSide();
   if (left <= 0) endSession();
 }
 
+// When the transcript works but hears no words while the mic hears "talking", it is noise.
+function verifySpeech() {
+  if (!SR || S.srDead || !S.rec) return; // can't verify without a working recognizer
+  if (S.srResults === 0 && S.timeline.length < 15) return;
+  const w = S.timeline.slice(-12);
+  const chars = w.reduce((s, x) => s + x.chars, 0);
+  const talk = avg(w.map((x) => x.talkRaw));
+  const cur = S.timeline[S.timeline.length - 1];
+  if (w.length >= 8 && talk > 0.45 && chars < 12) cur.talk = cur.talkRaw * 0.35;
+}
+
 function silenceRun() {
   let n = 0;
-  for (let i = S.timeline.length - 1; i >= 0 && S.timeline[i].speak < 0.2; i--) n++;
+  for (let i = S.timeline.length - 1; i >= 0 && S.timeline[i].talk < 0.2; i--) n++;
   return n;
 }
 
-/* ---------------- simulated audience ---------------- */
-const baseViewers = () => ({ easy: 180, normal: 420, hard: 850 }[settings.difficulty]);
-
-function updateMood(t) {
-  const last = S.timeline.slice(-5);
-  const s = avg(last.map((x) => x.speak));
-  const e = avg(last.filter((x) => x.speak >= 0.3).map((x) => x.energy));
-  const fv = last.map((x) => x.facing).filter((v) => v != null);
-  const f = fv.length ? avg(fv) : 0.6;
-  let target = 0.1 + 0.4 * e + 0.3 * clamp(s / 0.7) + 0.2 * f;
+/* ---------------- performance -> viewers -> audience ---------------- */
+function updatePerformance(t) {
+  const w = S.timeline.slice(-10);
+  const talk = avg(w.map((x) => x.talk));
+  const e = avg(w.filter((x) => x.talk >= 0.3).map((x) => x.energy));
+  const fv = w.map((x) => x.facing).filter((v) => v != null);
+  const facing = fv.length ? avg(fv) : 0.5;
+  let local = 0.08 + 0.37 * clamp(talk / 0.75) + 0.33 * clamp(e / 0.55) + 0.17 * facing;
   const sil = silenceRun();
-  if (sil >= 4) target -= 0.25 + Math.min(0.25, (sil - 4) * 0.04);
-  if (S.srResults > 0) target -= 0.08 * S.pending.filter((q) => !q.answered && t - q.t > 15 && t - q.t < 60).length;
-  if (t - S.boostAt < 6) target += 0.2;
-  target += { easy: 0.1, normal: 0, hard: -0.1 }[settings.difficulty];
-  S.mood += (clamp(target, 0.03, 1) - S.mood) * 0.15;
+  if (sil >= 3) local -= Math.min(0.6, 0.12 * (sil - 2));
+  let bonus = 0;
+  for (const k of ['price', 'cta', 'urgency', 'benefit', 'demo', 'proof']) if (t - lastMove(k) < 30) bonus += 0.04;
+  if (t - S.boostAt < 10) bonus += 0.08;
+  local += Math.min(0.18, bonus);
+  if (S.srResults > 0 && S.pending.some((q) => !q.answered && t - q.t > 20 && t - q.t < 60)) local -= 0.08;
+  local += { easy: 0.05, normal: 0, hard: -0.07 }[settings.difficulty];
+  const aiFresh = S.Pai != null && t - S.PaiAt < 35 && sil < 3 && talk >= 0.2;
+  const target = clamp(aiFresh ? Math.min(0.45 * local + 0.55 * S.Pai, local + 0.3) : local, 0, 1);
+  S.P += (target - S.P) * 0.22;
+  S.goodStreak = S.P > 0.62 ? S.goodStreak + 1 : 0;
+  S.badStreak = S.P < 0.3 ? S.badStreak + 1 : 0;
 }
 
 function updateViewers(t) {
-  const growth = 1 + Math.min(1, t / 600) * 0.8;
-  const target = baseViewers() * growth * (0.35 + S.mood * 1.4);
-  S.viewers += (target - S.viewers) * 0.07 + (Math.random() - 0.5) * S.viewers * 0.02;
-  S.viewers = Math.max(3, S.viewers);
-  bind('viewers', fmtCount(Math.round(S.viewers)));
-  S.viewed += Math.max(0, Math.round(S.viewers * (0.004 + S.mood * 0.012) * Math.random()));
+  const d = DIFF[settings.difficulty];
+  const P = S.P;
+  S.boost = clamp(S.boost + (P > 0.65 ? 0.006 : P < 0.35 ? -0.03 : -0.004), 0, 1); // the platform pushes good lives
+  const arrivals = poisson(d.flow * (0.2 + 1.8 * P) * (1 + S.boost * 1.6));
+  const leaveFrac = (0.003 + 0.065 * Math.pow(1 - P, 2.2)) * d.leave;
+  const leaving = poisson(S.viewers * leaveFrac);
+  const before = S.viewers;
+  S.viewers = Math.max(0, S.viewers + arrivals - leaving);
+  S.peakViewers = Math.max(S.peakViewers, S.viewers);
+  S.viewersTrend = lerp(S.viewersTrend, before ? (S.viewers - before) / Math.max(5, before) * 10 : 0, 0.3);
+  if (t % 15 === 0) S.viewerLog.push(S.viewers);
+  bind('viewers', fmtCount(S.viewers));
+  S.viewed += arrivals;
   bind('viewed', fmtCount(S.viewed));
-  if (Math.random() < 0.08 + S.mood * 0.15) { S.shares++; bind('shares', String(S.shares)); }
+  if (arrivals && t - S.lastJoinAt >= 4 && Math.random() < 0.3) { addJoin(randomName().display); S.lastJoinAt = t; }
+  if (Math.random() < S.viewers * 0.0015 * P) { S.shares++; bind('shares', String(S.shares)); }
 }
 
+// Comments, likes, gifts and orders all scale with how many people are watching and how
+// well the host is doing right now.
+function audienceActions(t) {
+  const V = S.viewers, P = S.P;
+  const rate = Math.min(1.1, V * 0.0024 * (0.35 + P));
+  if (Math.random() < rate) spawnComment(t);
+  const hearts = Math.min(6, poisson(V * 0.012 * P * P));
+  for (let i = 0; i < hearts; i++) setTimeout(spawnHeart, Math.random() * 900);
+  if (settings.skin === 'tiktok' && Math.random() < V * 0.0004 * P * P) spawnGift();
+  // orders
+  let pr = V * 0.0005 * P * P;
+  if (t < S.ctaBoostUntil) pr *= 4;
+  if (t < S.priceBoostUntil) pr *= 2;
+  if (S.flash?.active) pr *= 3;
+  if (lastMove('price') === -Infinity && S.srResults > 0) pr *= 0.2;
+  if (aiOn()) pr *= 0.5;
+  if (Math.random() < Math.min(0.5, pr)) addPurchase();
+  while (S.aiPurchases.length && S.aiPurchases[0] <= t) { S.aiPurchases.shift(); addPurchase(); }
+}
+
+function addPurchase() {
+  S.purchases++;
+  if (S.flash?.active) S.flash.sold++;
+  const name = randomName().display;
+  showToast(settings.skin === 'tiktok' ? `🛍️ ${name} เพิ่งสั่งซื้อ` : `🛒 ${name} สั่งซื้อแล้ว`);
+  renderPinned();
+}
+
+/* ---------------- comments ---------------- */
 function randomName() {
   if (Math.random() < 0.3) return { display: pick(HANDLES), thai: null };
   const n = pick(NAMES);
   return { display: n, thai: n };
 }
-const fillTemplate = (s) => s.replaceAll('{product}', settings.product || 'สินค้า').replaceAll('{price}', settings.price || '');
 
 function pushComment(node) {
   const box = uiq('.js-comments');
@@ -706,22 +1064,21 @@ function pushComment(node) {
 
 function addComment(name, text, cls, opts = {}) {
   const c = el('div', `cm ${cls || ''}`);
-  const t = el('span', 'cm-text', text);
+  const tx = el('span', 'cm-text', text);
   if (settings.skin === 'tiktok') {
-    const avatar = el('span', 'cav', initialOf(name));
-    avatar.style.setProperty('--h', String([...name].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 360, 7)));
+    const av = el('span', 'cav', initialOf(name));
+    av.style.setProperty('--h', String([...name].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 360, 7)));
     const body = el('div');
     const nm = el('span', 'cm-name', name);
     if (opts.host) nm.append(el('span', 'host-badge', 'Host'));
-    body.append(nm, t);
-    c.append(avatar, body);
+    body.append(nm, tx);
+    c.append(av, body);
   } else {
-    if (opts.host) c.append(el('span', 'ico', '📌'), el('span', 'host-badge', 'Host'));
-    c.append(el('span', 'cm-name', `${name}:`), t);
-    if (opts.host) c.classList.add('pin');
+    if (opts.host) { c.append(el('span', 'ico', '📌'), el('span', 'host-badge', 'Host')); c.classList.add('pin'); }
+    c.append(el('span', 'cm-name', `${name}:`), tx);
   }
   pushComment(c);
-  S.comments++;
+  if (!opts.host) { S.comments++; S.chat.push(`${name}: ${text}`); if (S.chat.length > 30) S.chat.shift(); }
   return c;
 }
 
@@ -732,15 +1089,77 @@ function addJoin(name) {
 
 function introMessages() {
   const host = settings.host.trim() || 'ร้านของฉัน';
-  const price = num(settings.price).toLocaleString('en-US');
   if (settings.skin === 'shopee') {
     const sys = el('div', 'cm sys');
     sys.append(el('span', 'ico', '📢'), document.createTextNode('ต้อนรับเข้าสู่ไลฟ์! ขอให้สนุกกับการรับชม'));
     pushComment(sys);
-    addComment(host, `ราคาพิเศษเฉพาะหน้าไลฟ์ ${price} บาท สอบถามได้ค่ะ 💥🥰`, '', { host: true });
-  } else {
-    setTimeout(() => S.running && addComment(host, `ยินดีต้อนรับค่ะ วันนี้ราคาพิเศษ ${price} บาท เฉพาะในไลฟ์ 🔥`, '', { host: true }), 2500);
   }
+  addComment(host, `ไลฟ์ ${category().name} เริ่มแล้ว สอบถามได้ค่ะ`, '', { host: true });
+}
+
+function addQuestion(name, text, kws, t) {
+  const c = addComment(name.display || name, text, 'q');
+  const id = `q${S.pending.length + 1}`;
+  S.pending.push({ id, t, text, kws, el: c, answered: false, by: name.display || name });
+  if (name.thai) S.recentNames.add(name.thai);
+}
+
+function spawnComment(t) {
+  // AI-written comments first (they react to what the host said)
+  while (S.aiQueue.length && S.aiQueue[0].expires < t) S.aiQueue.shift();
+  const openQ = S.pending.filter((q) => !q.answered && t - q.t < 60).length;
+  if (S.aiQueue.length) {
+    const c = S.aiQueue.shift();
+    const nameObj = { display: c.name, thai: /[฀-๿]/.test(c.name) ? c.name : null };
+    if (c.kind === 'question' && openQ < 4 && c.answer_keywords.length) { addQuestion(nameObj, c.text, c.answer_keywords, t); return; }
+    addComment(c.name, c.text, c.kind === 'objection' ? 'tough' : '');
+    if (nameObj.thai) S.recentNames.add(nameObj.thai);
+    return;
+  }
+  localComment(t, openQ);
+}
+
+// Offline comment engine: reacts to the latest thing the host said and to performance.
+function localComment(t, openQ) {
+  const name = randomName();
+  const cat = category();
+  const recent = S.finals.filter((f) => t - f.t < 12).map((f) => f.text).join(' ').toLowerCase();
+  const said = (k) => { MOVE_RE[k].lastIndex = 0; return MOVE_RE[k].test(recent); };
+  const sil = silenceRun();
+  const P = S.P;
+  const hard = settings.difficulty === 'hard';
+  const oldQ = S.pending.find((q) => !q.answered && t - q.t > 20 && t - q.t < 60);
+  const kind = weighted({
+    bored: sil >= 5 ? 5 : (1 - P) * (1 - P) * 2,
+    confused: S.srResults > 0 && t > 40 && lastMove('benefit') === -Infinity && lastMove('price') === -Infinity ? 2 : 0.2,
+    waiting: oldQ ? 2.5 : 0,
+    priceReact: said('price') ? 4 : 0,
+    question: openQ < 3 ? 2.2 : 0,
+    react: said('benefit') || said('demo') ? 3 : 0.6,
+    hype: 0.3 + P * P * 3,
+    objection: hard ? 1.6 * (1 - P * 0.4) : settings.difficulty === 'normal' ? 0.3 : 0,
+    hello: t < 30 ? 1.5 : 0.2,
+  });
+  if (kind === 'bored') { addComment(name.display, pick(CHAT.bored)); return; }
+  if (kind === 'confused') { addComment(name.display, pick(CHAT.confused)); return; }
+  if (kind === 'waiting') { addComment(oldQ.by, `${pick(CHAT.waitingAnswer)} (${oldQ.text})`); return; }
+  if (kind === 'hello') { addComment(name.display, pick(CHAT.hello)); return; }
+  if (kind === 'priceReact') {
+    if (hard && Math.random() < 0.45) addComment(name.display, pick(['แพงไปนะ ลดได้อีกไหม', 'ร้านอื่นถูกกว่านะ', 'ราคานี้รวมส่งยัง']), 'tough');
+    else addComment(name.display, pick(CHAT.hypePrice));
+    return;
+  }
+  if (kind === 'react') { addComment(name.display, pick(cat.reactions)); return; }
+  if (kind === 'hype') { addComment(name.display, pick(CHAT.hypeGeneral)); return; }
+  if (kind === 'objection') { addComment(name.display, pick(cat.objections), 'tough'); return; }
+  // question: prefer what the host has not covered yet
+  const asked = new Set(S.pending.map((q) => q.text));
+  const price = String(num(pinned()?.price) || '');
+  let pool = [...cat.questions.map((q) => ({ ...q })), ...GENERIC_QUESTIONS.map((q) => ({ ...q }))].filter((q) => !asked.has(q.t));
+  if (lastMove('price') === -Infinity) { const pq = pool.filter((q) => q.price); if (pq.length && Math.random() < 0.6) pool = pq; }
+  if (!pool.length) { addComment(name.display, pick(CHAT.hypeGeneral)); return; }
+  const q = pick(pool);
+  addQuestion(name, q.t, q.price && price ? [...q.k, price] : q.k, t);
 }
 
 function showToast(text) {
@@ -752,55 +1171,6 @@ function showToast(text) {
   S.toastT = setTimeout(() => (tst.hidden = true), 3200);
 }
 
-function scheduleComment(delay) {
-  clearTimeout(S.cTimer);
-  S.cTimer = setTimeout(() => {
-    if (!S.running) return;
-    spawnComment();
-    const k = { easy: 1.1, normal: 1, hard: 0.85 }[settings.difficulty];
-    scheduleComment(lerp(6500, 1300, S.mood) * k * (0.6 + Math.random() * 0.8));
-  }, delay);
-}
-
-function spawnComment() {
-  const t = elapsed(), m = S.mood, d = settings.difficulty;
-  const openQ = S.pending.filter((q) => !q.answered && t - q.t < 45).length;
-  const cat = weighted({
-    join: t < 20 ? 3 : 0.8,
-    hello: t < 30 ? 2.5 : 0.4,
-    hype: 0.3 + m * m * 5,
-    neutral: 1.2,
-    question: openQ < 2 && t - S.lastQuestionAt > 18 ? 2.2 : 0,
-    bored: (d === 'easy' ? 1.2 : 4) * (1 - m) * (1 - m),
-    tough: d === 'hard' ? 1.8 * (1 - m * 0.4) : d === 'normal' ? 0.25 : 0,
-  });
-  const name = randomName();
-  if (cat === 'join') { addJoin(name.display); return; }
-  if (name.thai) { S.recentNames.add(name.thai); if (S.recentNames.size > 12) S.recentNames.delete(S.recentNames.values().next().value); }
-  if (cat === 'question') {
-    const used = new Set(S.pending.slice(-6).map((q) => q.text));
-    const q = pick(questionBank().filter((x) => !used.has(x.text)));
-    const c = addComment(name.display, q.text, 'q');
-    S.pending.push({ t, text: q.text, kws: q.kws, el: c, answered: false, cued: false });
-    S.asked++;
-    S.lastQuestionAt = t;
-    return;
-  }
-  const text = fillTemplate(pick(BANK[cat]));
-  addComment(name.display, text, cat);
-  if (cat === 'hype' && /CF|ตะกร้า|สั่ง/.test(text)) {
-    S.cart++;
-    showToast(settings.skin === 'tiktok' ? `🛍️ ${name.display} เพิ่งสั่งซื้อ` : `🛒 ${name.display} กำลังจะซื้อ`);
-  }
-}
-
-function heartsAndGifts() {
-  const m = S.mood;
-  const n = Math.round(m * m * 4 + (Math.random() < m ? 1 : 0));
-  for (let i = 0; i < n; i++) setTimeout(spawnHeart, Math.random() * 900);
-  if (settings.skin === 'tiktok' && m > 0.6 && Math.random() < (m - 0.55) * 0.3) spawnGift();
-}
-
 function spawnHeart() {
   if (!S.running) return;
   const h = el('span', 'heart', pick(['❤️', '💖', '💗', '🧡', '💛']));
@@ -808,11 +1178,12 @@ function spawnHeart() {
   h.style.setProperty('--rot', `${Math.round(Math.random() * 40 - 20)}deg`);
   uiq('.js-hearts').append(h);
   setTimeout(() => h.remove(), 2600);
-  S.likes += 1 + Math.floor(Math.random() * 6);
+  S.likes += 1 + Math.floor(Math.random() * 4);
   bind('likesK', fmtK(S.likes)); bind('likesTh', fmtTh(S.likes));
 }
 
 function spawnGift() {
+  const GIFTS = [['🌹', 'กุหลาบ'], ['🎁', 'กล่องของขวัญ'], ['💎', 'เพชร'], ['🍦', 'ไอศกรีม'], ['🚀', 'จรวด']];
   const name = randomName();
   const [ico, label] = pick(GIFTS);
   const x = pick([1, 1, 3, 5, 10]);
@@ -830,47 +1201,143 @@ function spawnGift() {
   S.gifts += x;
 }
 
-/* ---------------- live coach (rehearsal only) ---------------- */
-function cue(text) {
-  const t = elapsed();
-  S.lastCueAt = t;
-  S.cues.push({ t, text });
-  $('#coachText').textContent = text;
-  const c = $('#coach');
-  c.hidden = false;
-  c.classList.remove('pop'); void c.offsetWidth; c.classList.add('pop');
-  clearTimeout(S.cueHide);
-  S.cueHide = setTimeout(() => (c.hidden = true), 4500);
+/* ---------------- missions, flash sales, rescue ---------------- */
+function updateMission() {
+  const m = S.mission;
+  if (!m) return;
+  const p = missionProgress();
+  $('#missionNum').textContent = `${Math.min(p, m.target)}/${m.target}`;
+  $('#missionFill').style.width = pct(clamp(p / m.target));
+  if (!m.done && p >= m.target) {
+    m.done = true;
+    m.doneAt = elapsed();
+    $('#missionBox').classList.add('done');
+    $('#missionText').textContent = `ภารกิจสำเร็จ! ${m.text}`;
+    showToast('🎉 ภารกิจสำเร็จ!');
+  }
 }
 
-function coachTick(t) {
-  if (t < 6 || t - S.lastCueAt < 10) return;
-  if (silenceRun() >= 5) return cue('เงียบนานไปแล้ว พูดต่อเลย! เล่าจุดเด่นอีกข้อ');
-  if (S.srResults > 0) {
-    const q = S.pending.find((x) => !x.answered && !x.cued && t - x.t > 8 && t - x.t < 40);
-    if (q) { q.cued = true; return cue(`มีคนถาม “${q.text}” ตอบเลย!`); }
+function updateSpecials(t) {
+  const sp = S.flash;
+  if (sp?.active) {
+    const left = sp.end - t;
+    if (sp.type === 'rescue') {
+      if (t - lastMove('engage') < (t - sp.start) || t - lastMove('cta') < (t - sp.start) || S.P > 0.5) sp.success = true;
+    } else if (sp.sold >= sp.target) sp.success = true;
+    $('#specialNum').textContent = sp.type === 'flash' ? `${sp.sold}/${sp.target} · ${fmtTime(left)}` : fmtTime(left);
+    $('#specialFill').style.width = sp.type === 'flash' ? pct(clamp(sp.sold / sp.target)) : pct(clamp(1 - left / sp.dur));
+    if (left <= 0 || (sp.type === 'rescue' && sp.success)) {
+      sp.active = false;
+      S.lastSpecialEnd = t;
+      S.specials.push({ type: sp.type, success: !!sp.success, sold: sp.sold, target: sp.target, start: sp.start });
+      $('#specialBox').hidden = true;
+      showToast(sp.type === 'flash'
+        ? (sp.success ? `⚡ แฟลชเซลสำเร็จ! ขายได้ ${sp.sold} ชิ้น` : `แฟลชเซลจบ ขายได้ ${sp.sold}/${sp.target}`)
+        : (sp.success ? '👏 ดึงผู้ชมกลับมาได้!' : 'ผู้ชมยังไม่กลับมา ลองใหม่'));
+      S.flash = null;
+    }
+    renderPinned();
+    return;
   }
-  const last = S.timeline.slice(-8);
-  const spk = last.filter((x) => x.speak >= 0.3);
-  if (spk.length >= 4 && avg(spk.map((x) => x.energy)) < 0.22) return cue('เพิ่มพลังเสียงอีกนิด ผู้ชมกำลังจะเลื่อนผ่าน');
-  const fv = S.timeline.slice(-6).map((x) => x.facing).filter((v) => v != null);
-  if (fv.length >= 4 && avg(fv) < 0.35) return cue('มองกล้องหน่อย ผู้ชมอยู่ตรงเลนส์');
-  if (S.srResults > 0 && t > 75 && t - S.lastCtaAt > 150 && t - S.ctaCuedAt > 90) { S.ctaCuedAt = t; return cue('ได้เวลาชวนกดตะกร้าแล้ว!'); }
-  if (t - S.recentFillerAt < 8 && S.recentFillers >= 3) { S.recentFillers = 0; return cue('ระวังคำว่า “เอ่อ / แบบว่า” ลองหยุดหายใจแทน'); }
-  if (S.mood > 0.75 && t - S.praiseAt > 60) { S.praiseAt = t; return cue('ไฟลุกมาก! ผู้ชมชอบ รักษาพลังนี้ไว้'); }
+  if (t - S.lastSpecialEnd < 90) return;
+  const price = num(pinned()?.price);
+  if (t > 45 && S.goodStreak >= 15 && price > 0) {
+    const target = clamp(Math.ceil(S.viewers * 0.04), 2, 30);
+    S.flash = { type: 'flash', active: true, start: t, dur: 60, end: t + 60, price: Math.max(1, Math.round(price * 0.85)), target, sold: 0 };
+    $('#specialBox').hidden = false;
+    $('#specialBox').classList.remove('rescue');
+    $('#specialIco').textContent = '⚡';
+    $('#specialText').textContent = `แฟลชเซล! ประกาศราคา ฿${money(S.flash.price)} นับถอยหลัง ปิดให้ได้ ${target} ชิ้นใน 60 วิ`;
+    showHint(`ผู้ชมกำลังสนุก! ประกาศแฟลชเซล ฿${money(S.flash.price)} แล้วนับถอยหลังเลย`, 'local');
+  } else if (t > 30 && S.badStreak >= 12 && S.viewers > 2) {
+    S.flash = { type: 'rescue', active: true, start: t, dur: 30, end: t + 30, sold: 0, target: 0 };
+    $('#specialBox').hidden = false;
+    $('#specialBox').classList.add('rescue');
+    $('#specialIco').textContent = '🚨';
+    $('#specialText').textContent = 'คนกำลังออก! ภายใน 30 วิ: ถามให้พิมพ์ตอบ แจกโค้ด หรือชวนกดตะกร้า';
+  }
+}
+
+/* ---------------- AI director ---------------- */
+const aiOn = () => aiAvailable && rehearsal() && !S.aiDisabled;
+
+function maybeCallAi(t) {
+  if (!aiOn() || S.aiBusy || t < 8 || t - S.aiLast < CONFIG.aiEverySec) return;
+  const newText = S.finals.filter((f) => f.t >= S.aiTranscriptMark);
+  // nothing new said and nobody watching: skip to save calls
+  if (!newText.length && S.viewers < 5 && t - S.aiLast < CONFIG.aiEverySec * 2) return;
+  callAi(t, newText);
+}
+
+async function callAi(t, newText) {
+  S.aiBusy = true;
+  S.aiLast = t;
+  const rate = Math.min(1.1, S.viewers * 0.0024 * (0.35 + S.P));
+  const w = S.timeline.slice(-15);
+  const p = pinned();
+  const movesSoFar = CHECKS.filter(([k]) => lastMove(k) > -Infinity).map(([k, l]) => `${l}${REPEATABLE.has(k) ? ` (ล่าสุด ${Math.round(t - lastMove(k))} วิที่แล้ว)` : ''}`).join(', ');
+  const body = {
+    category: category().name,
+    product: { name: p?.name, price: num(p?.price), orig: num(p?.orig) },
+    others: products().filter((x) => x !== p).map((x) => x.name),
+    screen: settings.skin, difficulty: settings.difficulty, elapsed: t,
+    viewers: S.viewers, purchases: S.purchases,
+    comment_budget: clamp(Math.round(rate * 18), 0, 6),
+    mission: S.mission ? `${S.mission.text} (ตอนนี้ ${missionProgress()}/${S.mission.target})` : '',
+    flash: S.flash?.active ? (S.flash.type === 'flash' ? `price ${S.flash.price} THB, sold ${S.flash.sold}/${S.flash.target}, ${Math.round(S.flash.end - t)}s left` : 'rescue challenge: viewers are leaving') : '',
+    metrics: {
+      talk: Math.round(avg(w.map((x) => x.talk)) * 100),
+      energy: Math.round(avg(w.filter((x) => x.talk >= 0.3).map((x) => x.energy)) * 100),
+      silence: silenceRun(),
+      facing: (() => { const f = w.map((x) => x.facing).filter((v) => v != null); return f.length ? Math.round(avg(f) * 100) : '?'; })(),
+    },
+    moves_so_far: movesSoFar || 'none yet',
+    open_questions: S.pending.filter((q) => !q.answered && t - q.t < 60).map((q) => ({ id: q.id, text: q.text, age: Math.round(t - q.t) })),
+    recent_comments: S.chat.slice(-10),
+    transcript_earlier: S.finals.filter((f) => f.t < S.aiTranscriptMark && t - f.t < 120).map((f) => f.text).join(' '),
+    transcript_latest: newText.map((f) => f.text).join(' '),
+  };
+  S.aiTranscriptMark = t;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 25000);
+  try {
+    const r = await fetch('/api/live', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: ctrl.signal });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const out = await r.json();
+    if (!S.running) return;
+    const now = elapsed();
+    S.aiCalls++;
+    S.aiFails = 0;
+    S.aiQueue.push(...(out.comments || []).map((c) => ({ ...c, expires: now + 30 })));
+    for (const id of out.answered_question_ids || []) { const q = S.pending.find((x) => x.id === id); if (q) markAnswered(q, now); }
+    if (body.transcript_latest.trim()) for (const [k, v] of Object.entries(out.moves || {})) if (v) recordMove(k, now);
+    for (let i = 0; i < (out.purchases | 0); i++) S.aiPurchases.push(now + 1 + Math.random() * 12);
+    S.aiPurchases.sort((a, b) => a - b);
+    S.Pai = clamp((Number(out.window_score) || 0) / 10);
+    S.PaiAt = now;
+    if (out.hint && silenceRun() < 4) showHint(out.hint, 'ai');
+    sensor('ai', 'ok');
+  } catch (e) {
+    console.warn('AI live call failed', e);
+    S.aiFails++;
+    if (S.aiFails >= 3) { S.aiDisabled = true; sensor('ai', 'off'); $('#aiLiveNote').textContent = 'AI ไม่ตอบ เปลี่ยนเป็นโหมดออฟไลน์'; }
+  } finally {
+    clearTimeout(timer);
+    S.aiBusy = false;
+  }
 }
 
 function updateSide() {
-  $('#moodFill').style.width = pct(S.mood || 0);
+  $('#moodFill').style.width = pct(S.P || 0);
   const stats = $('#liveStats');
   if (!stats) return;
   const T = S.timeline || [];
   const answered = (S.pending || []).filter((q) => q.answered).length;
   const rows = [
     ['เวลา', fmtTime(elapsed())],
-    ['พูดต่อเนื่อง', T.length ? pct(avg(T.map((x) => x.speak))) : '-'],
+    ['พูดต่อเนื่อง', T.length ? pct(avg(T.map((x) => x.talk))) : '-'],
   ];
-  if (settings.mode === 'rehearsal') rows.push(['คอมเมนต์', String(S.comments || 0)], ['ตอบคำถาม', `${answered}/${S.asked || 0}`], ['ของขวัญ', String(S.gifts || 0)]);
+  if (rehearsal()) rows.push(['ผู้ชม (สูงสุด)', `${S.viewers || 0} (${S.peakViewers || 0})`], ['ยอดสั่งซื้อ', String(S.purchases || 0)], ['ตอบคำถาม', `${answered}/${(S.pending || []).length}`], ['คอมเมนต์', String(S.comments || 0)]);
   stats.replaceChildren(...rows.flatMap(([k, v]) => [el('dt', null, k), el('dd', null, v)]));
 }
 
@@ -880,147 +1347,179 @@ async function endSession() {
   S.running = false;
   S.listening = false;
   clearInterval(S.timerId);
-  clearTimeout(S.cTimer);
-  clearTimeout(S.cueHide);
   cancelAnimationFrame(S.tpRaf);
   $('#endModal').hidden = true;
   $('#processing').hidden = false;
+  $('#processingText').textContent = 'กำลังสรุปผล...';
   try { S.rec?.stop(); } catch { /* not running */ }
+  if (S.flash?.active) S.specials.push({ type: S.flash.type, success: !!S.flash.success, sold: S.flash.sold, target: S.flash.target, start: S.flash.start });
   const blob = settings.record ? await stopRecording() : null;
-  const result = computeScore();
   stopMedia();
+  const metrics = computeMetrics();
+  let ai = null;
+  if (aiAvailable && metrics.srOK && metrics.chars > 40) {
+    $('#processingText').textContent = 'โค้ช AI กำลังให้คะแนน (ไม่เกิน 1 นาที)...';
+    ai = await requestReport(metrics);
+  }
+  const result = computeScore(metrics, ai);
   saveHistory(result);
-  renderResult(result, blob);
+  renderResult(result, metrics, ai, blob);
   $('#processing').hidden = true;
   showScreen('result');
 }
 
-function computeScore() {
-  const T = S.timeline;
+function computeMetrics() {
+  const T = S.timeline || [];
   const D = Math.max(1, T.length);
   const mins = D / 60;
-  const speaking = T.filter((x) => x.speak >= 0.3);
-  const speakRatio = avg(T.map((x) => x.speak));
-  const text = S.finals.map((f) => f.text).join(' ');
-  const srOK = S.srResults > 0;
-  const srReason = SR ? 'ระบบถอดเสียงไม่ได้ยินคำพูด (ลองใช้ Chrome และพูดใกล้ไมค์ขึ้น)' : 'เบราว์เซอร์นี้ยังถอดเสียงภาษาไทยไม่ได้ (แนะนำ Chrome)';
-  const prod = settings.product || 'สินค้า';
-  const price = String(settings.price || '').trim();
-  const crit = [];
-  const add = (o) => crit.push({ ...o, score: o.score == null ? null : Math.round(clamp(o.score, 0, 10) * 10) / 10 });
-
-  // 1. Hook: how fast and how strong the first seconds are
-  const firstIdx = T.findIndex((x) => x.speak >= 0.3);
-  const first = firstIdx < 0 ? D : firstIdx;
-  const e10 = avg(T.slice(0, 10).filter((x) => x.speak >= 0.3).map((x) => x.energy));
-  const hookStart = first <= 1 ? 10 : first <= 3 ? 8 : first <= 5 ? 5 : 2;
-  add({
-    key: 'hook', name: 'การเปิดไลฟ์ (วินาทีแรก)', weight: 1.2,
-    score: 0.5 * hookStart + 0.5 * clamp(e10 * 12.5, 0, 10),
-    evidence: `เริ่มพูดที่วินาทีที่ ${first} · พลังเสียงช่วงเปิด ${pct(e10)}`,
-    fix: `เริ่มพูดภายใน 2 วินาที ด้วยประโยคเดียวที่ทำให้คนหยุดเลื่อน เช่น “วันนี้${prod}เหลือแค่ ${price || '...'} บาท!”`,
-    at: 0,
-  });
-
-  // 2. Vocal energy and variety
-  const eAvg = avg(speaking.map((x) => x.energy));
-  const eStd = Math.sqrt(avg(speaking.map((x) => (x.energy - eAvg) ** 2)));
-  add({
-    key: 'energy', name: 'พลังเสียง', weight: 1.2,
-    score: speaking.length < 3 ? 0 : eAvg * 11 + Math.min(eStd * 20, 2),
-    evidence: `พลังเสียงเฉลี่ย ${pct(eAvg)} · น้ำเสียง${eStd > 0.12 ? 'มีขึ้นลงดี' : 'ค่อนข้างเรียบ'}`,
-    fix: 'พูดให้ดังขึ้นและเน้นเสียงตอนบอกราคาและจุดเด่น เหมือนคุยกับเพื่อนที่อยู่อีกฝั่งห้อง',
-  });
-
-  // 3. Flow: talking time and dead air
-  let longest = { len: 0, start: 0 }, silences = 0, run = 0;
+  const talking = T.filter((x) => x.talk >= 0.3);
+  const talk = avg(T.map((x) => x.talk));
+  const eAvg = avg(talking.map((x) => x.energy));
+  const eStd = Math.sqrt(avg(talking.map((x) => (x.energy - eAvg) ** 2)));
+  let longest = { len: 0, start: 0 }, run = 0, s10 = 0, s30 = 0;
+  const closeRun = () => { if (run >= 10) s10++; if (run >= 30) s30++; };
   T.forEach((x, i) => {
-    if (x.speak < 0.2) { run++; if (run > longest.len) longest = { len: run, start: i - run + 1 }; }
-    else { if (run >= 4) silences++; run = 0; }
+    if (x.talk < 0.2) { run++; if (run > longest.len) longest = { len: run, start: i - run + 1 }; }
+    else { closeRun(); run = 0; }
   });
-  if (run >= 4) silences++;
-  const per5 = silences / Math.max(1, mins / 5);
-  add({
-    key: 'flow', name: 'ความต่อเนื่อง ไม่เงียบ', weight: 1,
-    score: clamp(speakRatio / 0.65, 0, 1) * 10 - per5 * 1.2,
-    evidence: `พูด ${pct(speakRatio)} ของเวลา · เงียบเกิน 4 วินาที ${silences} ครั้ง${longest.len >= 4 ? ` · นานสุด ${longest.len} วินาที` : ''}`,
-    fix: 'เตรียมเรื่องสำรอง 3 เรื่อง (รีวิวลูกค้า วิธีใช้ เปรียบเทียบ) ไว้พูดตอนคิดไม่ออก',
-    at: longest.len >= 4 ? longest.start : null,
-  });
-
-  // 4. Filler words
-  if (srOK) {
-    const counts = {};
-    (text.match(FILLER_RE) || []).forEach((w) => (counts[w] = (counts[w] || 0) + 1));
-    const total = Object.values(counts).reduce((s, v) => s + v, 0);
-    const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
-    add({
-      key: 'fillers', name: 'คำฟุ่มเฟือย (เอ่อ / แบบว่า)', weight: 0.8,
-      score: 10 - (total / Math.max(1, mins)) * 2,
-      evidence: total ? `พูด “${top[0]}” ${top[1]} ครั้ง · รวม ${total} ครั้ง` : 'แทบไม่มีคำฟุ่มเฟือย',
-      fix: 'เวลาจะพูด “เอ่อ” ให้หยุดหายใจสั้น ๆ แทน การเงียบครึ่งวินาทีดูมั่นใจกว่า',
-    });
-  } else add({ key: 'fillers', name: 'คำฟุ่มเฟือย (เอ่อ / แบบว่า)', weight: 0.8, score: null, evidence: srReason });
-
-  // 5. Eye contact + 6. Expression (face model)
+  closeRun();
+  const firstIdx = T.findIndex((x) => x.talk >= 0.3);
   const fv = T.map((x) => x.facing).filter((v) => v != null);
-  if (fv.length >= D * 0.5) {
-    const fr = avg(fv);
-    const sm = avg(T.map((x) => x.smile).filter((v) => v != null));
-    const seen = avg(T.map((x) => x.seen).filter((v) => v != null));
-    const seenNote = seen < 0.8 ? ` · เห็นหน้าในกล้องแค่ ${pct(seen)} ของเวลา` : '';
-    add({
-      key: 'eye', name: 'การมองกล้อง', weight: 1,
-      score: ((fr - 0.3) / 0.6) * 10,
-      evidence: `มองกล้อง ${pct(fr)} ของเวลา${seenNote}`,
-      fix: 'วางเทเลพรอมเตอร์ไว้ใกล้เลนส์ และมองเลนส์ทุกครั้งที่พูดประโยคสำคัญหรือบอกราคา',
-    });
-    add({
-      key: 'smile', name: 'สีหน้า รอยยิ้ม', weight: 0.6,
-      score: (sm / 0.35) * 10,
-      evidence: `ยิ้ม ${pct(sm)} ของเวลา${seenNote}`,
-      fix: 'ยิ้มตอนทักทายและตอนบอกโปรโมชั่น รอยยิ้มทำให้ผู้ชมอยู่ต่อนานขึ้น',
-    });
+  const faceMeasured = fv.length >= D * 0.5;
+  const text = (S.finals || []).map((f) => f.text).join(' ');
+  const chars = text.replace(/\s/g, '').length;
+  const moveCount = Object.fromEntries(CHECKS.map(([k]) => [k, (S.moves?.[k] || []).length]));
+  const questions = (S.pending || []).map((q) => ({ t: fmtTime(q.t), text: q.text, answered: q.answered }));
+  const vl = S.viewerLog || [];
+  return {
+    D, mins, talk, eAvg, eStd, longest, s10, s30,
+    first: firstIdx < 0 ? D : firstIdx,
+    e10: avg(T.slice(0, 10).filter((x) => x.talk >= 0.3).map((x) => x.energy)),
+    faceMeasured,
+    facing: avg(fv),
+    smile: avg(T.map((x) => x.smile).filter((v) => v != null)),
+    seen: avg(T.map((x) => x.seen).filter((v) => v != null)),
+    text, chars, charsPm: chars / mins,
+    srOK: (S.srResults || 0) > 0,
+    fillers: S.fillers || 0, fpm: (S.fillers || 0) / mins,
+    moves: moveCount, greetEarly: (S.moves?.greet || []).some((x) => x < 30),
+    anchor: /ปกติ|จากราคา|เต็ม/.test(text),
+    questions, asked: questions.length, answered: questions.filter((q) => q.answered).length,
+    shoutouts: S.shoutouts || 0,
+    viewers: { start: vl[0] ?? (rehearsal() ? DIFF[settings.difficulty].start : 0), peak: S.peakViewers || 0, end: S.viewers || 0 },
+    purchases: S.purchases || 0,
+    specials: S.specials || [],
+    mission: S.mission,
+    hints: S.hints || [],
+  };
+}
+
+async function requestReport(m) {
+  const lines = (S.finals || []).map((f) => `[${fmtTime(f.t)}] ${f.text}`);
+  let transcript = lines.join('\n');
+  if (transcript.length > 15000) transcript = `${transcript.slice(0, 4500)}\n...(ตัดช่วงกลาง)...\n${transcript.slice(-10000)}`;
+  const body = {
+    mode: settings.mode, screen: settings.skin, difficulty: settings.difficulty, duration: m.D,
+    category: category().name,
+    products: products().map((p) => ({ name: p.name, price: num(p.price), orig: num(p.orig) })),
+    metrics: {
+      talk: Math.round(m.talk * 100), energy: Math.round(m.eAvg * 100), longest_silence: m.longest.len,
+      silences10: m.s10, silences30: m.s30, first_speech: m.first,
+      facing: m.faceMeasured ? Math.round(m.facing * 100) : '?', smile: m.faceMeasured ? Math.round(m.smile * 100) : '?',
+      fillers_pm: m.fpm.toFixed(1), chars_pm: Math.round(m.charsPm),
+    },
+    viewers: m.viewers, purchases: m.purchases,
+    mission: m.mission ? `${m.mission.text}: ${m.mission.done ? 'สำเร็จ' : 'ไม่สำเร็จ'}` : 'none (pre-record live)',
+    specials: m.specials.map((s) => s.type === 'flash' ? `flash sale at ${fmtTime(s.start)}: sold ${s.sold}/${s.target}` : `rescue at ${fmtTime(s.start)}: ${s.success ? 'recovered' : 'failed'}`).join('; '),
+    questions: m.questions,
+    transcript,
+  };
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 90000);
+  try {
+    const r = await fetch('/api/report', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: ctrl.signal });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return await r.json();
+  } catch (e) {
+    console.warn('AI report failed', e);
+    return null;
+  } finally { clearTimeout(timer); }
+}
+
+function computeScore(m, ai) {
+  const obj = {};
+  // objective parts
+  const hookObj = (m.first <= 2 ? 4 : m.first <= 5 ? 2.5 : m.first <= 10 ? 1 : 0) + clamp(m.e10 / 0.55 * 3, 0, 3) + (m.greetEarly ? 3 : 0);
+  const energyPts = clamp(m.eAvg / 0.55 * 3 + Math.min(1, m.eStd * 8), 0, 4);
+  const flowPts = clamp(m.talk / 0.7 * 3 - m.s10 * 0.5, 0, 3);
+  const presencePts = m.faceMeasured ? clamp((m.facing - 0.3) / 0.6 * 2.2 + m.smile / 0.35 * 0.8, 0, 3) * clamp(m.seen / 0.8) : 1.2;
+  const fillerPen = m.srOK ? (m.fpm > 6 ? 2 : m.fpm > 3 ? 1 : 0) : 0;
+  obj.delivery = clamp(energyPts + flowPts + presencePts - fillerPen, 0, 10);
+  const engageObj = m.asked > 0
+    ? clamp(m.answered / m.asked * 7 + Math.min(2, m.shoutouts) + (m.moves.engage ? 1 : 0), 0, 10)
+    : clamp(Math.min(5, m.moves.engage * 2) + Math.min(2, m.shoutouts), 0, 10);
+  const ctaRate = m.moves.cta / Math.max(1, m.mins);
+  const closeObj = clamp(Math.min(6, ctaRate / 0.4 * 6) + Math.min(4, m.purchases / Math.max(1, m.viewers.peak * 0.05) * 4), 0, 10);
+
+  const scores = {};
+  const reasons = {};
+  const quotes = {};
+  const source = ai ? 'ai' : m.srOK ? 'offline' : 'none';
+  if (ai) {
+    const a = (k) => ai.criteria?.[k]?.score ?? 0;
+    scores.hook = 0.5 * a('hook') + 0.5 * hookObj;
+    scores.pitch = a('pitch');
+    scores.trust = a('trust');
+    scores.offer = a('offer');
+    scores.close = 0.7 * a('close') + 0.3 * closeObj;
+    scores.engage = m.asked > 0 ? 0.6 * engageObj + 0.4 * a('engage') : a('engage');
+    for (const k of ['hook', 'pitch', 'trust', 'offer', 'close', 'engage']) { reasons[k] = ai.criteria?.[k]?.reason || ''; quotes[k] = ai.criteria?.[k]?.quote || ''; }
+  } else if (m.srOK) {
+    // offline: keyword evidence only, so content scores are capped at 6/10
+    scores.hook = Math.min(8, hookObj);
+    scores.pitch = Math.min(6, m.moves.benefit * 1.5 + m.moves.demo * 1.5);
+    scores.trust = Math.min(6, m.moves.proof * 2);
+    scores.offer = Math.min(6, (m.moves.price ? 2 : 0) + Math.min(2, m.moves.urgency) + (m.anchor ? 1.5 : 0) + m.specials.filter((s) => s.type === 'flash' && s.success).length);
+    scores.close = Math.min(6, closeObj);
+    scores.engage = Math.min(8, engageObj);
+    reasons.hook = `เริ่มพูดวินาทีที่ ${m.first}${m.greetEarly ? ' และทักทายผู้ชม' : ' แต่ยังไม่ทักทายผู้ชม'}`;
+    reasons.pitch = `พูดถึงจุดเด่น ${m.moves.benefit} ครั้ง โชว์สินค้า ${m.moves.demo} ครั้ง`;
+    reasons.trust = `อ้างรีวิว/ความน่าเชื่อ ${m.moves.proof} ครั้ง`;
+    reasons.offer = `${m.moves.price ? 'บอกราคาแล้ว' : 'ยังไม่บอกราคา'} · เร่งให้ซื้อ ${m.moves.urgency} ครั้ง${m.anchor ? ' · เทียบราคาปกติ' : ''}`;
+    reasons.close = `ชวนซื้อ ${m.moves.cta} ครั้งใน ${m.mins.toFixed(1)} นาที · ยอดสั่งซื้อ ${m.purchases}`;
+    reasons.engage = m.asked ? `ตอบคำถาม ${m.answered}/${m.asked} ข้อ · เรียกชื่อผู้ชม ${m.shoutouts} ครั้ง` : `ชวนผู้ชมคุย ${m.moves.engage} ครั้ง`;
   } else {
-    add({ key: 'eye', name: 'การมองกล้อง', weight: 1, score: null, evidence: 'ตัววิเคราะห์ใบหน้าโหลดไม่สำเร็จหรือไม่เห็นหน้า' });
-    add({ key: 'smile', name: 'สีหน้า รอยยิ้ม', weight: 0.6, score: null, evidence: 'ตัววิเคราะห์ใบหน้าโหลดไม่สำเร็จหรือไม่เห็นหน้า' });
+    scores.hook = Math.min(5, hookObj);
+    for (const k of ['pitch', 'trust', 'offer', 'close', 'engage']) scores[k] = null;
+    reasons.hook = `เริ่มส่งเสียงวินาทีที่ ${m.first}`;
   }
+  scores.delivery = obj.delivery;
+  reasons.delivery = `พูด ${pct(m.talk)} ของเวลา · พลังเสียง ${pct(m.eAvg)} · เงียบนานสุด ${m.longest.len} วิ${m.faceMeasured ? ` · มองกล้อง ${pct(m.facing)}` : ''}${m.srOK ? ` · คำฟุ่มเฟือย ${m.fillers} ครั้ง` : ''}`;
 
-  // 7. Call to action
-  if (srOK) {
-    const cta = countMatches(text, CTA_RE);
-    const priceSaid = /บาท|ราคา/.test(text) || (price && text.includes(price));
-    const expected = Math.max(1, mins / 2.5);
-    add({
-      key: 'cta', name: 'การปิดการขาย / ชวนซื้อ', weight: 1.2,
-      score: Math.min(7.5, (cta / expected) * 7.5) + (priceSaid ? 2.5 : 0),
-      evidence: `ชวนซื้อ ${cta} ครั้งใน ${mins.toFixed(1)} นาที · ${priceSaid ? 'บอกราคาแล้ว' : 'ยังไม่ได้บอกราคา'}`,
-      fix: 'ชวนกดตะกร้าทุก 2–3 นาที พูดราคาให้ชัด และบอกเหตุผลว่าทำไมต้องซื้อตอนนี้',
-    });
-  } else add({ key: 'cta', name: 'การปิดการขาย / ชวนซื้อ', weight: 1.2, score: null, evidence: srReason });
+  // weighted total; unmeasured criteria count as zero (you can't get points for what wasn't heard)
+  let raw = 0;
+  for (const c of CRITERIA) raw += ((scores[c.key] ?? 0) / 10) * c.weight;
+  raw = Math.round(raw);
 
-  // 8. Engagement with comments (rehearsal only)
-  if (settings.mode === 'rehearsal') {
-    if (srOK && S.asked > 0) {
-      const answered = S.pending.filter((q) => q.answered).length;
-      add({
-        key: 'engage', name: 'การตอบคอมเมนต์', weight: 1.2,
-        score: (answered / S.asked) * 8 + Math.min(2, S.shoutouts),
-        evidence: `ตอบคำถาม ${answered}/${S.asked} ข้อ · เรียกชื่อผู้ชม ${S.shoutouts} ครั้ง`,
-        fix: 'อ่านคอมเมนต์ออกเสียงพร้อมชื่อคนถาม แล้วตอบทันที เช่น “คุณมิ้นท์ถามว่าส่งฟรีไหม ส่งฟรีค่ะ!”',
-      });
-    } else add({ key: 'engage', name: 'การตอบคอมเมนต์', weight: 1.2, score: null, evidence: srOK ? 'ยังไม่มีคำถามจากผู้ชม' : srReason });
-  }
+  // honesty gates
+  const caps = [];
+  let cap = 100, penalty = 0;
+  const addCap = (v, why) => { caps.push(why); cap = Math.min(cap, v); };
+  if (!m.srOK) addCap(30, SR ? 'ระบบไม่ได้ยินคำพูดของคุณเลย จึงประเมินเนื้อหาการขายไม่ได้ (ลองพูดใกล้ไมค์ และใช้ Chrome)' : 'เบราว์เซอร์นี้ถอดเสียงภาษาไทยไม่ได้ จึงประเมินเนื้อหาการขายไม่ได้ (แนะนำ Chrome)');
+  if (m.D < 45) addCap(40, 'ไลฟ์สั้นไม่ถึง 45 วินาที ข้อมูลไม่พอให้ประเมินเต็มที่');
+  if (m.srOK && m.charsPm < 120) addCap(30, `พูดน้อยมาก (ประมาณ ${Math.round(m.charsPm)} ตัวอักษรต่อนาที ไลฟ์ขายทั่วไปพูด 400+)`);
+  if (m.talk < 0.35) addCap(45, `พูดแค่ ${pct(m.talk)} ของเวลา ที่เหลือเงียบ`);
+  if (m.srOK && !m.moves.price) addCap(60, 'ไม่ได้บอกราคาเลย');
+  if (m.srOK && !m.moves.cta) addCap(60, 'ไม่ได้ชวนกดตะกร้าหรือชวนซื้อเลย');
+  if (m.s30) { penalty += Math.min(20, m.s30 * 5); caps.push(`เงียบเกิน 30 วินาที ${m.s30} ครั้ง (หัก ${Math.min(20, m.s30 * 5)} คะแนน)`); }
+  const overall = clamp(Math.min(raw, cap) - penalty, 0, 100);
 
-  const scored = crit.filter((c) => c.score != null);
-  const wsum = scored.reduce((s, c) => s + c.weight, 0);
-  const overall = wsum ? Math.round((scored.reduce((s, c) => s + c.score * c.weight, 0) / wsum) * 10) : 0;
-  const fixes = [...scored].sort((a, b) => a.score - b.score).filter((c) => c.score < 8.5).slice(0, 3);
-  return { crit, overall, fixes, duration: D };
+  const crit = CRITERIA.map((c) => ({ ...c, score: scores[c.key] == null ? null : Math.round(scores[c.key] * 10) / 10, reason: reasons[c.key] || '', quote: quotes[c.key] || '' }));
+  return { overall: Math.round(overall), raw, caps, crit, source, duration: m.D };
 }
 
 function gradeOf(n) {
-  return n >= 90 ? 'A+' : n >= 85 ? 'A' : n >= 80 ? 'B+' : n >= 70 ? 'B' : n >= 60 ? 'C+' : n >= 50 ? 'C' : 'D';
+  return n >= 90 ? 'A+' : n >= 85 ? 'A' : n >= 80 ? 'B+' : n >= 70 ? 'B' : n >= 60 ? 'C+' : n >= 50 ? 'C' : n >= 40 ? 'D' : 'F';
 }
 
 function saveHistory(r) {
@@ -1030,14 +1529,25 @@ function saveHistory(r) {
   store.set('pl.history', hist.slice(-30));
 }
 
-function renderResult(r, blob) {
-  $('#resMeta').textContent = `${settings.mode === 'live' ? 'ไลฟ์จริง (อัดล่วงหน้า)' : 'ซ้อม'} · ${fmtTime(r.duration)} · ${new Date().toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })}`;
+const LOCAL_FIX = {
+  hook: ['เปิดไลฟ์ให้ดึงคนตั้งแต่ 3 วินาทีแรก', (p) => `วันนี้${p.name}เหลือแค่ ${money(num(p.price))} บาท ใครเพิ่งเข้ามากดหัวใจรอเลย!`],
+  pitch: ['บอกจุดเด่นให้เจาะจง เชื่อมกับปัญหาลูกค้า', (p) => `ใครมีปัญหา... ${p.name}ช่วยได้ เพราะ... ดูนะคะ ใช้แล้วเป็นแบบนี้`],
+  trust: ['เพิ่มความน่าเชื่อถือด้วยรีวิวหรือยอดขาย', () => 'ตัวนี้ขายไปแล้วกว่า 1,000 ชิ้น รีวิวลูกค้าบอกว่า...'],
+  offer: ['บอกราคาให้ชัด เทียบราคาปกติ และเร่งด้วยเวลา/จำนวน', (p) => `ปกติ ${money(num(p.orig) || num(p.price) * 2)} บาท ในไลฟ์นี้เหลือ ${money(num(p.price))} บาท อีก 5 นาทีหมดโปรนะคะ`],
+  close: ['ชวนกดตะกร้าซ้ำทุก 2–3 นาที บอกว่ากดตรงไหน', () => 'กดตะกร้าสีส้มด้านล่าง เลือกเบอร์ 1 ได้เลยค่ะ นับถอยหลัง 3 2 1!'],
+  engage: ['อ่านคอมเมนต์ออกเสียงพร้อมชื่อ แล้วตอบทันที', () => 'คุณมิ้นท์ถามว่าส่งฟรีไหม ส่งฟรีทั่วประเทศค่ะ! ใครอยากได้พิมพ์ 1'],
+  delivery: ['พูดให้มีพลังและต่อเนื่อง ไม่ปล่อยให้เงียบ', () => 'เตรียมเรื่องสำรอง 3 เรื่อง: รีวิว วิธีใช้ เปรียบเทียบ'],
+};
+
+function renderResult(r, m, ai, blob) {
+  $('#resMeta').textContent = `${settings.mode === 'live' ? 'ไลฟ์จริง (อัดล่วงหน้า)' : 'ซ้อม'} · ${category().name} · ${fmtTime(r.duration)} · ${new Date().toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })}`;
   $('#overall').textContent = r.overall;
   $('#grade').textContent = gradeOf(r.overall);
-  $('#headline').textContent = r.overall >= 85 ? 'ยอดเยี่ยม! พร้อมไลฟ์จริงแล้ว'
-    : r.overall >= 70 ? 'ดีมาก เหลืออีกนิดเดียว'
-      : r.overall >= 55 ? 'มาถูกทางแล้ว ฝึกอีกสักรอบ'
-        : 'เริ่มต้นได้ดี ลองแก้ 3 ข้อด้านล่างก่อน';
+  $('#headline').textContent = r.overall >= 85 ? 'ระดับมือโปร พร้อมไลฟ์จริงแล้ว'
+    : r.overall >= 70 ? 'ดีมาก เก็บรายละเอียดอีกนิด'
+      : r.overall >= 50 ? 'มาถูกทางแล้ว ยังขาดหลายจุดที่ทำให้ปิดการขายได้'
+        : r.overall >= 30 ? 'ยังต้องฝึกพื้นฐานการขาย ดู 3 ข้อด้านล่างก่อน'
+          : 'เพิ่งเริ่มต้น ลองพูดต่อเนื่องและบอกราคาให้ชัดก่อน';
   $('#deltaText').textContent = S.prev
     ? (r.overall - S.prev.overall >= 0 ? `ดีขึ้น +${r.overall - S.prev.overall} จากครั้งก่อน` : `ลดลง ${r.overall - S.prev.overall} จากครั้งก่อน`)
     : 'ครั้งแรกในโหมดนี้ เริ่มเก็บสถิติแล้ว';
@@ -1045,28 +1555,62 @@ function renderResult(r, blob) {
   ring.style.strokeDashoffset = '326.73';
   requestAnimationFrame(() => requestAnimationFrame(() => (ring.style.strokeDashoffset = String(326.73 * (1 - r.overall / 100)))));
 
+  $('#capsCard').hidden = !r.caps.length;
+  $('#capsList').replaceChildren(...r.caps.map((c) => el('li', null, c)));
+  $('#scoreSource').textContent = r.source === 'ai' ? 'ให้คะแนนโดยโค้ช AI จากคำพูดจริงของคุณ รวมกับค่าที่วัดได้ (เสียง ใบหน้า การตอบคอมเมนต์)'
+    : r.source === 'offline' ? 'โหมดออฟไลน์: ให้คะแนนจากคำสำคัญที่ระบบได้ยิน (คะแนนเนื้อหาสูงสุด 6/10) เปิด AI เพื่อการประเมินที่ละเอียดกว่า'
+      : 'ระบบไม่ได้ยินคำพูด ประเมินได้แค่เสียงและบุคลิก';
+
   const list = $('#critList');
   list.replaceChildren();
   r.crit.forEach((c) => {
-    const li = el('li', c.score == null ? 'na' : c.score < 5 ? 'lo' : c.score < 7.5 ? 'mid' : 'hi');
-    li.append(el('span', 'c-name', c.name), el('span', 'c-score', c.score == null ? 'ไม่ได้วัด' : `${c.score.toFixed(1)}/10`));
+    const li = el('li', c.score == null ? 'na' : c.score < 4 ? 'lo' : c.score < 7 ? 'mid' : 'hi');
+    const pts = c.score == null ? null : Math.round(c.score / 10 * c.weight * 10) / 10;
+    li.append(el('span', 'c-name', c.name), el('span', 'c-score', pts == null ? `ไม่ได้วัด · 0/${c.weight}` : `${pts}/${c.weight}`));
     const bar = el('div', 'bar');
     const fill = el('i');
     fill.style.width = c.score == null ? '0%' : `${c.score * 10}%`;
     bar.append(fill);
-    li.append(bar, el('small', null, c.evidence));
+    li.append(bar, el('small', null, c.reason || ''));
+    if (c.quote) li.append(el('span', 'quote', `“${c.quote}”`));
     list.append(li);
   });
 
+  $('#aiCard').hidden = !ai;
+  if (ai) {
+    $('#aiSummary').textContent = ai.summary || '';
+    $('#aiStrengths').replaceChildren(...(ai.strengths || []).map((s) => el('li', null, s)));
+    $('#aiStrengthsWrap').hidden = !(ai.strengths || []).length;
+    $('#aiHook').textContent = ai.better_hook || '';
+    $('#aiHookWrap').hidden = !ai.better_hook;
+  }
+
   const fl = $('#fixList');
   fl.replaceChildren();
-  if (!r.fixes.length) fl.append(el('li', null, 'ทุกด้านอยู่ในเกณฑ์ดีมาก ลองเพิ่มความยาก (ผู้ชมโหด) ในรอบหน้า'));
-  r.fixes.forEach((c) => {
+  const p = products()[0] || { name: 'สินค้า', price: 0, orig: 0 };
+  const fixes = ai?.fixes?.length ? ai.fixes : [...r.crit].filter((c) => c.score == null || c.score < 8)
+    .sort((a, b) => ((a.score ?? 0) / 10 * a.weight - a.weight) - ((b.score ?? 0) / 10 * b.weight - b.weight)).slice(0, 3)
+    .map((c) => ({ title: LOCAL_FIX[c.key][0], why: c.reason, say_this: LOCAL_FIX[c.key][1](p) }));
+  if (!fixes.length) fl.append(el('li', null, 'ทุกด้านอยู่ในเกณฑ์ดีมาก ลองความยากระดับ “ยาก” ในรอบหน้า'));
+  fixes.slice(0, 3).forEach((f) => {
     const li = el('li');
-    li.append(el('b', null, c.name), el('p', null, c.fix), el('p', null, c.evidence));
-    if (c.at != null) li.append(el('span', 'ts', `ดูช่วง ${fmtTime(c.at)} ในวิดีโอ`));
+    li.append(el('b', null, f.title));
+    if (f.why) li.append(el('p', null, f.why));
+    if (f.say_this) li.append(el('blockquote', 'say', `ลองพูด: “${f.say_this}”`));
     fl.append(li);
   });
+
+  const out = $('#outcomes');
+  const rows = [['ผู้ชมสูงสุด', String(m.viewers.peak)], ['ผู้ชมตอนจบ', String(m.viewers.end)], ['ยอดสั่งซื้อ', String(m.purchases)], ['ตอบคำถาม', `${m.answered}/${m.asked}`]];
+  if (!rehearsal()) rows.splice(0, 4, ['ความยาว', fmtTime(m.D)], ['พูดต่อเนื่อง', pct(m.talk)]);
+  out.replaceChildren(...rows.map(([k, v]) => { const d = el('div'); d.append(el('dt', null, k), el('dd', null, v)); return d; }));
+  const sp = $('#specialsList');
+  const items = [];
+  if (m.mission) items.push(`${m.mission.done ? '✅' : '❌'} ภารกิจ: ${m.mission.text}`);
+  m.specials.forEach((s) => items.push(s.type === 'flash'
+    ? `${s.success ? '⚡✅' : '⚡❌'} แฟลชเซลนาทีที่ ${fmtTime(s.start)}: ขายได้ ${s.sold}/${s.target} ชิ้น`
+    : `${s.success ? '🚨✅' : '🚨❌'} ช่วงคนออก นาทีที่ ${fmtTime(s.start)}: ${s.success ? 'ดึงผู้ชมกลับมาได้' : 'ดึงกลับไม่ได้'}`));
+  sp.replaceChildren(...items.map((t) => el('li', null, t)));
 
   renderChart();
 
@@ -1084,51 +1628,47 @@ function renderResult(r, blob) {
     a.download = `promptlive-${stamp}.${isMp4 ? 'mp4' : 'webm'}`;
     $('#formatNote').textContent = isMp4
       ? `ไฟล์ MP4 ขนาด ${(blob.size / 1048576).toFixed(1)} MB โพสต์ได้ทันที`
-      : `ไฟล์ WebM ขนาด ${(blob.size / 1048576).toFixed(1)} MB · บางแอปต้องแปลงเป็น MP4 ก่อนโพสต์ (เวอร์ชันเต็มจะแปลงให้อัตโนมัติ)`;
-  } else {
-    vc.hidden = true;
-  }
+      : `ไฟล์ WebM ขนาด ${(blob.size / 1048576).toFixed(1)} MB · บางแอปต้องแปลงเป็น MP4 ก่อนโพสต์`;
+  } else vc.hidden = true;
 
   const ft = $('#finalTranscript');
   ft.replaceChildren();
   if (!S.finals.length) ft.append(el('span', 'muted', SR ? 'ไม่ได้ยินข้อความ' : 'เบราว์เซอร์นี้ยังถอดเสียงไม่ได้'));
   S.finals.forEach((f) => {
-    const p = el('p');
-    p.append(el('time', null, fmtTime(f.t)), document.createTextNode(f.text));
-    ft.append(p);
+    const pEl = el('p');
+    pEl.append(el('time', null, fmtTime(f.t)), document.createTextNode(f.text));
+    ft.append(pEl);
   });
 }
 
-function smooth(arr, k) {
-  return arr.map((_, i) => avg(arr.slice(Math.max(0, i - k + 1), i + 1)));
-}
+function smooth(arr, k) { return arr.map((_, i) => avg(arr.slice(Math.max(0, i - k + 1), i + 1))); }
 
 function renderChart() {
-  const T = S.timeline;
+  const T = S.timeline || [];
   const box = $('#chart');
   if (T.length < 3) { box.replaceChildren(el('p', 'note', 'ข้อมูลน้อยเกินไปสำหรับกราฟ')); return; }
-  const W = 640, H = 170, pl = 34, pr = 10, pt = 10, pb = 24;
+  const W = 640, H = 170, pl = 34, pr = 34, pt = 10, pb = 24;
   const n = T.length;
   const x = (i) => pl + (i / (n - 1)) * (W - pl - pr);
   const y = (v) => pt + (1 - v) * (H - pt - pb);
-  const energy = smooth(T.map((t) => (t.speak >= 0.3 ? t.energy : 0)), 5);
+  const energy = smooth(T.map((t) => (t.talk >= 0.3 ? t.energy : 0)), 5);
   const line = energy.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
   const area = `${x(0).toFixed(1)},${y(0)} ${line} ${x(n - 1).toFixed(1)},${y(0)}`;
+  const peak = Math.max(1, ...T.map((t) => t.viewers || 0));
+  const viewers = rehearsal() ? `<polyline class="v" points="${T.map((t, i) => `${x(i).toFixed(1)},${y((t.viewers || 0) / peak).toFixed(1)}`).join(' ')}"/><text x="${W - pr + 4}" y="${y(1) + 4}">${peak}</text><text x="${W - pr + 4}" y="${y(0) + 4}">0</text>` : '';
   let sil = '', run = 0;
   T.forEach((t, i) => {
-    if (t.speak < 0.2) run++;
-    if ((t.speak >= 0.2 || i === n - 1) && run >= 4) {
-      const end = t.speak < 0.2 ? i : i - 1;
+    if (t.talk < 0.2) run++;
+    if ((t.talk >= 0.2 || i === n - 1) && run >= 4) {
+      const end = t.talk < 0.2 ? i : i - 1;
       const start = end - run + 1;
       sil += `<rect class="sil" x="${x(start).toFixed(1)}" y="${pt}" width="${Math.max(2, x(end) - x(start)).toFixed(1)}" height="${H - pt - pb}"/>`;
     }
-    if (t.speak >= 0.2) run = 0;
+    if (t.talk >= 0.2) run = 0;
   });
-  const mood = settings.mode === 'rehearsal' && S.moodLine.length > 2
-    ? `<polyline class="m" points="${S.moodLine.map((v, i) => `${x(Math.min(i, n - 1)).toFixed(1)},${y(v).toFixed(1)}`).join(' ')}"/>` : '';
   const grid = [0, 0.5, 1].map((v) => `<line class="grid" x1="${pl}" x2="${W - pr}" y1="${y(v)}" y2="${y(v)}"/>`).join('');
   const ticks = [0, Math.floor((n - 1) / 2), n - 1].map((i, k) => `<text x="${x(i).toFixed(1)}" y="${H - 6}" text-anchor="${['start', 'middle', 'end'][k]}">${fmtTime(i)}</text>`).join('');
-  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="กราฟพลังเสียงตลอดไลฟ์">${grid}${sil}<polygon class="area" points="${area}"/><polyline class="e" points="${line}"/>${mood}<text x="${pl - 6}" y="${y(1) + 4}" text-anchor="end">ดัง</text><text x="${pl - 6}" y="${y(0) + 4}" text-anchor="end">เงียบ</text>${ticks}</svg>`;
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="กราฟผู้ชมและพลังเสียง">${grid}${sil}<polygon class="area" points="${area}"/><polyline class="e" points="${line}"/>${viewers}<text x="${pl - 6}" y="${y(1) + 4}" text-anchor="end">ดัง</text><text x="${pl - 6}" y="${y(0) + 4}" text-anchor="end">เงียบ</text>${ticks}</svg>`;
 }
 
 /* ---------------- wiring ---------------- */

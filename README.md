@@ -1,55 +1,61 @@
 # PromptLive
 
-Rehearse live selling and presenting in front of the camera, in Thai.
-Prototype for **promptlive.getworkdone.space**.
+Rehearse live selling in Thai on a TikTok-Live-style or Shopee-Live-style screen, with an AI audience,
+an AI coach, honest scoring and a clean recording to post.
+Live at **https://promptlive.getworkdone.space**
 
-## What works in this prototype
+## How it works
 
-| Feature | Rehearsal | Pre-record Live |
-|---|---|---|
-| Live screen: TikTok-Live style or Shopee-Live style (layouts only, no logos) | ✅ | ✅ |
-| Length | 15 / 20 / 25 / 30 min (+ 2-min demo) | up to 60 min (`CONFIG.liveMaxMinutes`) |
-| Simulated comments, viewers, hearts, gifts that react to your energy | ✅ | — |
-| Audience difficulty: friendly / normal / tough | ✅ | — |
-| Live coach cues | ✅ | — |
-| Teleprompter (speed, pause, hide) | ✅ | ✅ |
-| Clean vertical recording (no live overlay) + download | ✅ | ✅ |
-| Overall score /100 + 8 criteria + top 3 fixes + energy chart | ✅ | ✅ |
-| Score history (this browser only) | ✅ | ✅ |
+| Part | Where it runs |
+|---|---|
+| Camera, voice detection (voice band only), eye contact and smile (MediaPipe), Thai speech-to-text (Chrome), recording | Browser |
+| Audience simulation: viewers rise and fall with performance; comments, likes, gifts and orders scale with viewers | Browser |
+| AI director every ~15 s: comments that react to what the host just said, answered-question detection, orders, coaching hint | Worker `/api/live` → Claude |
+| AI scored report: 6 criteria with quotes, strengths, fixes with example lines, a better opening hook | Worker `/api/report` → Claude |
+| Offline fallback when no AI key: keyword-based comments and capped scores | Browser |
 
-Everything runs in the browser. Camera, audio and video never leave the device.
+### Rehearsal features
+- 10 product categories, each with its own viewer questions, reactions and objections (`public/data.js`)
+- Basket of up to 10 products: name, live price, normal price or discount %, photo (upload, camera, or paste)
+- Host can switch the pinned product during the live (‹ › control)
+- AI coach panel: mission (viewers / orders / answered questions), checklist of selling moves, pop-up hints
+- Flash-sale mission when the host is doing well; rescue challenge when viewers are leaving
+- Pre-record Live mode: same screen, no audience simulation, up to 60 min (`CONFIG.liveMaxMinutes`)
 
-- **Voice energy, pauses, dead air:** Web Audio
-- **Eye contact and smile:** MediaPipe Face Landmarker, on-device
-- **Thai transcript, filler words, call-to-action, answering questions:** Web Speech API (`th-TH`). Best in Chrome. Without it those criteria show "not measured".
+### Scoring (100 points)
+Built on the live-selling structure top hosts use (hook → product → trust → offer/urgency → close):
+hook 15 · product pitch 20 · trust 10 · offer & urgency 15 · close/CTA 15 · engagement 15 · delivery 10.
+Honesty limits: no words heard → max 30; under 120 transcript characters/min → max 30; talking < 35 % of
+the time → max 45; no price or no call to action → max 60; each silence over 30 s → −5.
 
-## Not in the prototype yet (planned)
+## Setup
 
-Google login, subscriptions and trial (Stripe), Claude-written comments and feedback, cloud saving, user/coach/admin dashboards, meeting and stage scenarios, MP4 conversion and subtitles.
+### AI key (required for the AI audience and report)
+Cloudflare dashboard → Workers & Pages → **promptlive** → Settings → Variables and Secrets → **Add** →
+Type **Secret**, name `ANTHROPIC_API_KEY`, value = your Anthropic API key. Models are set in
+`wrangler.jsonc` (`LIVE_MODEL`, `REPORT_MODEL`). AI calls are limited to 20 per minute per visitor.
 
-## Run locally
-
-Camera access needs `https://` or `localhost`:
-
+### Run locally
 ```bash
-cd public && python3 -m http.server 8000
+npm install
 ```
+```bash
+echo "ANTHROPIC_API_KEY=sk-ant-..." > .dev.vars
+```
+```bash
+npx wrangler dev
+```
+Then open http://localhost:8787 (camera access needs `https://` or `localhost`).
 
-Then open http://localhost:8000
-
-## Deploy (Cloudflare Workers, free plan)
-
-Static site, no build step. `wrangler.jsonc` serves the `public/` folder.
-
-1. Cloudflare dashboard → **Workers & Pages** → **Create** → **Import a repository** → choose `nutkhun/promptlive`.
-2. Build command: *(empty)*. Deploy command: `npx wrangler deploy`.
-3. After the first deploy: Worker → **Settings** → **Domains & Routes** → **Add** → **Custom domain** → `promptlive.getworkdone.space`.
-
-Every push to `main` redeploys. `public/_headers` allows camera and microphone for this site only.
+### Deploy
+```bash
+npm install && npx wrangler deploy
+```
+Serves `public/` and the Worker on the Cloudflare Workers free plan, at `promptlive.getworkdone.space`.
 
 ## Files
-
-- `public/index.html`: screens (setup, live studio, results)
-- `public/styles.css`: styles
-- `public/app.js`: camera, recording, audience simulation, coach, scoring. Tunables are in `CONFIG` at the top.
+- `public/index.html`, `public/styles.css`: screens
+- `public/app.js`: camera, audience simulation, coach, AI calls, scoring, recording (tunables in `CONFIG`)
+- `public/data.js`: product categories and Thai chat content
+- `src/worker.js`: AI endpoints (prompts, JSON schemas, rate limit)
 - `wrangler.jsonc`: Cloudflare config

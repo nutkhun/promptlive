@@ -1,12 +1,25 @@
 {
-  // Static site served from Cloudflare Workers static assets (free plan).
+  // PromptLive: static app in ./public plus a small Worker for the AI endpoints (/api/*).
+  // Runs on the Cloudflare Workers free plan.
   "name": "promptlive",
+  "main": "src/worker.js",
   "compatibility_date": "2025-09-01",
+  "compatibility_flags": ["nodejs_compat"],
   "routes": [
     { "pattern": "promptlive.getworkdone.space", "custom_domain": true }
   ],
   "assets": {
     "directory": "./public",
-    "not_found_handling": "single-page-application"
-  }
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  // Models used by the AI endpoints. The API key is a secret: ANTHROPIC_API_KEY.
+  "vars": {
+    "LIVE_MODEL": "claude-opus-5-5",
+    "REPORT_MODEL": "claude-opus-5-5"
+  },
+  // Per-visitor limit on AI calls (protects the API key from abuse).
+  "ratelimits": [
+    { "name": "AI_LIMIT", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }
+  ]
 }

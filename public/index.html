@@ -42,8 +42,26 @@
     <p id="liveNote" class="note" hidden>กดเริ่มแล้วอัดทันที สูงสุด <b class="js-livemax">60</b> นาที กด “จบไลฟ์” ได้ทุกเมื่อ จบแล้วได้คะแนนและวิดีโอไว้โพสต์</p>
   </section>
 
+  <section class="card" id="catCard">
+    <h2>2. หมวดสินค้าที่จะซ้อม</h2>
+    <div class="cats" id="catGrid" role="radiogroup" aria-label="หมวดสินค้า"></div>
+    <p class="note">คอมเมนต์และคำถามจากผู้ชมจะตรงกับหมวดที่เลือก</p>
+  </section>
+
   <section class="card">
-    <h2>2. หน้าจอไลฟ์</h2>
+    <h2>3. ตะกร้าสินค้า</h2>
+    <p class="note">เพิ่มได้สูงสุด 10 ชิ้น ใส่ราคาและส่วนลดเองได้ แตะรูปเพื่อเลือกรูป ถ่ายรูป หรือวางรูปที่ก๊อปไว้ (Ctrl+V / ⌘V)</p>
+    <div class="basket" id="basket"></div>
+    <div class="row">
+      <button type="button" class="ghost" id="addProduct">+ เพิ่มสินค้า</button>
+      <button type="button" class="ghost" id="sampleProducts">ใช้สินค้าตัวอย่างของหมวดนี้</button>
+    </div>
+    <input type="file" id="imgFile" accept="image/*" hidden>
+    <input type="file" id="imgCam" accept="image/*" capture="environment" hidden>
+  </section>
+
+  <section class="card">
+    <h2>4. หน้าจอและผู้ชม</h2>
     <div class="field">
       <span class="lbl">ซ้อมบนหน้าจอแบบไหน</span>
       <div class="chips" data-key="skin">
@@ -52,51 +70,30 @@
       </div>
     </div>
     <div class="field" id="diffRow">
-      <span class="lbl">ผู้ชม</span>
+      <span class="lbl">ความยาก</span>
       <div class="chips" data-key="difficulty">
-        <button type="button" class="chip" data-value="easy">😊 ใจดี</button>
+        <button type="button" class="chip" data-value="easy">😊 ง่าย</button>
         <button type="button" class="chip" data-value="normal">🙂 ปกติ</button>
-        <button type="button" class="chip" data-value="hard">😈 โหด (ต่อราคา/แซว)</button>
+        <button type="button" class="chip" data-value="hard">😈 ยาก (ผู้ชมต่อราคา/แซว)</button>
       </div>
     </div>
-  </section>
-
-  <section class="card">
-    <h2>3. ร้าน สินค้า และสคริปต์</h2>
     <div class="field">
       <label for="host">ชื่อร้าน / ชื่อของคุณ</label>
       <input id="host" maxlength="40" autocomplete="off">
     </div>
-    <div class="grid3">
-      <div class="field f-product">
-        <label for="product">ชื่อสินค้า</label>
-        <input id="product" maxlength="80" autocomplete="off">
-      </div>
-      <div class="field">
-        <label for="price">ราคาในไลฟ์ (บาท)</label>
-        <input id="price" inputmode="numeric" maxlength="8" autocomplete="off">
-      </div>
-      <div class="field">
-        <label for="orig">ราคาปกติ (บาท)</label>
-        <input id="orig" inputmode="numeric" maxlength="8" autocomplete="off">
-      </div>
-    </div>
+  </section>
+
+  <section class="card">
+    <h2>5. โน้ตของคุณ (ไม่บังคับ)</h2>
     <div class="field">
-      <span class="lbl">รูปสินค้า (ไม่บังคับ แสดงบนการ์ดสินค้าในไลฟ์)</span>
-      <div class="img-pick">
-        <div class="img-thumb" id="imgThumb">🛍️</div>
-        <label class="ghost small" for="productImg">เลือกรูป</label>
-        <input type="file" id="productImg" accept="image/*" hidden>
-        <button type="button" class="ghost small" id="imgClear" hidden>ลบรูป</button>
-      </div>
+      <label for="script">โน้ตหรือสคริปต์ จะแสดงใต้ภารกิจในแผงโค้ช AI</label>
+      <textarea id="script" placeholder="เช่น จุดเด่น 3 ข้อ, ราคา, โปรโมชั่น"></textarea>
     </div>
-    <div class="field">
-      <label for="script">สคริปต์ / โน้ต (ขึ้นบนเทเลพรอมเตอร์)</label>
-      <textarea id="script"></textarea>
-    </div>
-    <label class="toggle"><input type="checkbox" id="prompter"> แสดงเทเลพรอมเตอร์</label>
+    <label class="toggle"><input type="checkbox" id="prompter"> แสดงแผงโค้ช AI และโน้ตระหว่างไลฟ์</label>
     <label class="toggle"><input type="checkbox" id="record"> บันทึกวิดีโอ (ไม่มีกรอบไลฟ์ ดาวน์โหลดไปโพสต์ได้)</label>
   </section>
+
+  <p class="ai-status" id="aiStatus">กำลังตรวจสอบ AI...</p>
 
   <button type="button" id="startBtn" class="cta big">เปิดกล้องและเตรียมไลฟ์</button>
 
@@ -142,9 +139,9 @@
         <div class="toast js-toast" hidden></div>
         <div class="cmts js-comments"></div>
         <div class="tt-card">
-          <div class="tt-img js-pimg"><span class="tt-no">1</span></div>
+          <div class="tt-img js-pimg"><span class="tt-no js-pno">1</span></div>
           <div class="tt-info">
-            <div class="tt-title"><span class="tt-tag">FLASH</span><span class="js-product"></span></div>
+            <div class="tt-title"><span class="tt-tag js-flashtag">LIVE</span><span class="js-product"></span></div>
             <s class="tt-orig js-orig"></s>
             <svg class="tt-curve" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><path class="ln" d="M0,6 C35,6 60,14 86,34"/><path class="dash" d="M86,0 V40"/><circle cx="86" cy="34" r="2.6"/></svg>
             <div class="tt-meta"><span class="tt-viewed js-viewed"><span class="mini-av"></span><span class="mini-av b"></span><span data-bind="viewed">0</span> viewed</span><span class="tt-off js-off"></span></div>
@@ -154,7 +151,7 @@
           <span class="tt-close" aria-hidden="true">✕</span>
         </div>
         <div class="tt-bottom">
-          <span class="tt-bag">🛍️<i>99+</i></span>
+          <span class="tt-bag">🛍️<i class="js-bagcount">1</i></span>
           <span class="tt-type">Type...</span>
           <span class="tt-ic">😊</span><span class="tt-ic">👥</span><span class="tt-ic">🌹</span><span class="tt-ic">🎁</span>
           <span class="tt-ic tt-share">➦<i data-bind="shares">0</i></span>
@@ -179,7 +176,7 @@
           <div class="sp-code"><small>โค้ด<br>ส่วนลด</small><b>30%</b></div>
         </div>
         <div class="sp-pcard">
-          <div class="sp-img js-pimg"><span class="sp-no">1</span></div>
+          <div class="sp-img js-pimg"><span class="sp-no js-pno">1</span><span class="sp-flash js-spflash" hidden></span></div>
           <div class="sp-pp">฿<span class="js-price"></span></div>
           <span class="sp-buy">ซื้อ</span>
         </div>
@@ -192,7 +189,7 @@
         <div class="cmts js-comments"></div>
         <div class="sp-quick"><span>สวัสดีจ้า 😃</span><span>อันนี้น่ารัก 😍</span><span>อันนี้ราคาเท่าไหร่</span></div>
         <div class="sp-bottom">
-          <span class="sp-bag">🛍️<i>55</i></span>
+          <span class="sp-bag">🛍️<i class="js-bagcount">1</i></span>
           <span class="sp-type">พิมพ์ข้อความของคุณ</span>
           <span class="sp-ic">•••</span>
           <span class="sp-ic"><i data-bind="shares">0</i>➦</span>
@@ -202,17 +199,35 @@
       </div>
 
       <div class="prompter" id="prompter">
+        <div class="coachp" id="coachp">
+          <div class="mission" id="missionBox">
+            <span class="m-ico" aria-hidden="true">🎯</span>
+            <div class="m-body"><b id="missionText">ภารกิจ</b><div class="m-bar"><i id="missionFill"></i></div></div>
+            <span class="m-num" id="missionNum"></span>
+          </div>
+          <div class="mission special" id="specialBox" hidden>
+            <span class="m-ico" id="specialIco" aria-hidden="true">⚡</span>
+            <div class="m-body"><b id="specialText"></b><div class="m-bar"><i id="specialFill"></i></div></div>
+            <span class="m-num" id="specialNum"></span>
+          </div>
+          <div class="checks" id="checks"></div>
+          <div class="hint" id="hintBox" hidden role="status"><span aria-hidden="true">🤖</span><span id="hintText"></span></div>
+        </div>
         <div class="prompter-view" id="prompterView"><div class="prompter-text" id="prompterText"></div></div>
         <div class="prompter-ctl">
-          <button type="button" id="tpPlay" aria-label="หยุด/เล่นเทเลพรอมเตอร์">⏸</button>
+          <button type="button" id="tpPlay" aria-label="หยุด/เลื่อนโน้ต">⏸</button>
           <button type="button" id="tpSlower" aria-label="ช้าลง">−</button>
           <span id="tpSpeed">1x</span>
           <button type="button" id="tpFaster" aria-label="เร็วขึ้น">+</button>
           <button type="button" id="tpHide">ซ่อน</button>
         </div>
       </div>
-      <button type="button" class="tp-show" id="tpShow" hidden>📜 โน้ต</button>
-      <div class="coach" id="coach" hidden role="status"><span aria-hidden="true">🎧</span><span id="coachText"></span></div>
+      <button type="button" class="tp-show" id="tpShow" hidden>🤖 โค้ช</button>
+      <div class="pin-ctl" id="pinCtl" hidden>
+        <button type="button" id="pinPrev" aria-label="สินค้าก่อนหน้า">‹</button>
+        <span id="pinNum">1/1</span>
+        <button type="button" id="pinNext" aria-label="สินค้าถัดไป">›</button>
+      </div>
 
       <div class="ready" id="ready">
         <p id="readyMsg">กำลังเปิดกล้อง...</p>
@@ -230,7 +245,7 @@
           </div>
         </div>
       </div>
-      <div class="processing" id="processing" hidden><span class="spinner" aria-hidden="true"></span>กำลังสรุปผล...</div>
+      <div class="processing" id="processing" hidden><span class="spinner" aria-hidden="true"></span><span id="processingText">กำลังสรุปผล...</span></div>
     </div>
 
     <aside class="side">
@@ -242,12 +257,14 @@
           <li data-k="face" data-state="wait">วิเคราะห์ใบหน้า / สายตา</li>
           <li data-k="speech" data-state="wait">ถอดเสียงภาษาไทย</li>
           <li data-k="rec" data-state="wait">บันทึกวิดีโอ</li>
+          <li data-k="ai" data-state="wait">AI ผู้ชมและโค้ช</li>
         </ul>
       </div>
       <div class="side-mood">
-        <h3>อารมณ์ผู้ชม</h3>
+        <h3>ผลงานตอนนี้</h3>
         <div class="meter"><i id="moodFill"></i></div>
-        <p class="note">ผู้ชมจะคึกขึ้นเมื่อคุณพูดต่อเนื่อง มีพลัง มองกล้อง และตอบคอมเมนต์</p>
+        <p class="note">ยิ่งพูดชัด มีพลัง บอกจุดเด่น บอกราคา ชวนซื้อ และตอบคอมเมนต์ ผู้ชมยิ่งเพิ่ม</p>
+        <p class="note" id="aiLiveNote"></p>
       </div>
       <div>
         <h3>ระบบได้ยินว่า</h3>
@@ -283,9 +300,22 @@
     </div>
   </div>
 
+  <section class="card caps" id="capsCard" hidden>
+    <h2>ทำไมคะแนนถูกจำกัด</h2>
+    <ul id="capsList" class="bullets"></ul>
+  </section>
+
   <section class="card">
     <h2>คะแนนแต่ละด้าน</h2>
+    <p class="note" id="scoreSource"></p>
     <ul class="crit" id="critList"></ul>
+  </section>
+
+  <section class="card" id="aiCard" hidden>
+    <h2>โค้ช AI สรุปให้</h2>
+    <p id="aiSummary" class="headline"></p>
+    <div id="aiStrengthsWrap"><h3 class="sub">ทำได้ดี</h3><ul id="aiStrengths" class="bullets"></ul></div>
+    <div id="aiHookWrap"><h3 class="sub">ลองเปิดไลฟ์แบบนี้</h3><blockquote id="aiHook" class="say"></blockquote></div>
   </section>
 
   <section class="card">
@@ -294,9 +324,15 @@
   </section>
 
   <section class="card">
-    <h2>พลังเสียงตลอดไลฟ์</h2>
+    <h2>ผลลัพธ์ในไลฟ์</h2>
+    <dl class="outcomes" id="outcomes"></dl>
+    <ul class="specials bullets" id="specialsList"></ul>
+  </section>
+
+  <section class="card">
+    <h2>ผู้ชมและพลังเสียงตลอดไลฟ์</h2>
     <div id="chart" class="chart"></div>
-    <p class="legend"><span class="lg e"></span>พลังเสียง <span class="lg m"></span>อารมณ์ผู้ชม <span class="lg s"></span>ช่วงเงียบเกิน 4 วินาที</p>
+    <p class="legend"><span class="lg v"></span>ผู้ชม <span class="lg e"></span>พลังเสียง <span class="lg s"></span>เงียบเกิน 4 วินาที</p>
   </section>
 
   <section class="card" id="videoCard">
