@@ -130,6 +130,7 @@ function renderHome() {
   $('#diffRow').hidden = !rehearsal;
   $('#liveNote').hidden = rehearsal;
   $('#startBtn').textContent = rehearsal ? 'เปิดกล้องและเตรียมซ้อม' : 'เปิดกล้องและเตรียมไลฟ์';
+  $('#strictRow').hidden = settings.skin !== 'tiktok';
   $$('.chips[data-key]').forEach((group) => {
     group.querySelectorAll('.chip').forEach((c) => {
       const on = String(settings[group.dataset.key]) === c.dataset.value;
@@ -167,10 +168,15 @@ function initHome() {
     if (!b) return;
     const changed = settings.category !== b.dataset.cat;
     settings.category = b.dataset.cat;
-    // swap in sample products only if the basket still holds untouched samples
-    if (changed && settings.products.every((p) => !p.img && CATEGORIES.some((c) => c.products.some((s) => s.name === p.name)))) {
-      settings.products = sampleProducts(settings.category);
+    if (changed) {
+      // sample products from other categories are swapped out; the user's own products stay
+      const isSample = (p) => !p.img && CATEGORIES.some((c) => c.id !== settings.category && c.products.some((s) => s.name === p.name));
+      const own = settings.products.filter((p) => !isSample(p) && p.name.trim());
+      const hadSamples = own.length < settings.products.length;
+      settings.products = own.length ? own : sampleProducts(settings.category);
+      activeItem = 0;
       renderBasket();
+      if (hadSamples) toastHome(own.length ? `เอาสินค้าตัวอย่างของหมวดเดิมออกแล้ว เหลือสินค้าของคุณ ${own.length} ชิ้น` : `เปลี่ยนเป็นสินค้าตัวอย่างหมวด${category().name}แล้ว`);
     }
     saveSettings(); renderHome();
   });
@@ -687,6 +693,8 @@ function markAnswered(q, t) {
 }
 
 /* ---------------- prohibited words / overclaims ---------------- */
+// Only the TikTok-style screen enforces prohibited words (Shopee Live does not cut lives for this).
+const rulesOn = () => settings.strict && settings.skin === 'tiktok';
 const RULE_BY_ID = Object.fromEntries(RULES.map((r) => [r.id, r]));
 const compiledRules = () => RULES.map((r) => ({
   ...r,
@@ -695,7 +703,7 @@ const compiledRules = () => RULES.map((r) => ({
 }));
 
 function checkViolations(txt, t) {
-  if (!settings.strict) return;
+  if (!rulesOn()) return;
   const low = txt.toLowerCase();
   for (const r of S.rules || []) {
     let hit = r.words.find((w) => low.includes(w.toLowerCase()));
@@ -768,7 +776,8 @@ function setupCoachPanel() {
   const list = products();
   const notes = settings.script.trim()
     || list.map((p) => `• ${p.name}: ราคาไลฟ์ ฿${money(num(p.price))}${num(p.orig) > num(p.price) ? ` (ปกติ ฿${money(num(p.orig))})` : ''}`).join('\n')
-    + '\n\nเริ่มด้วยประโยคดึงคน → บอกจุดเด่น → โชว์สินค้า → รีวิว → บอกราคา → เร่ง → ชวนกดตะกร้า';
+    + `\n\nหมวด${category().name} ควรพูดเรื่อง:\n${category().talk.map((x) => `• ${x}`).join('\n')}\n• โชว์: ${category().demo}`
+    + '\n\nลำดับ: ประโยคดึงคน → จุดเด่น → โชว์สินค้า → รีวิว → บอกราคา → เร่ง → ชวนกดตะกร้า';
   $('#prompterText').replaceChildren(...notes.split(/\n+/).map((p) => el('p', null, p)));
   S.tpOffset = 0;
   S.tpSpeed = store.get('pl.tpSpeed', 1);
@@ -830,7 +839,8 @@ function localHint(t) {
   if (t > 60 && lastMove('price') === -Infinity) return showHint('ยังไม่บอกราคาเลย เทียบราคาปกติกับราคาไลฟ์ให้ชัด', 'local');
   if (t > 75 && lastMove('benefit') === -Infinity) return showHint('บอกจุดเด่นที่แก้ปัญหาลูกค้า ให้เจาะจง ไม่ใช่แค่ “ดีมาก”', 'local');
   if (t > 90 && t - lastMove('cta') > 120) return showHint('ชวนกดตะกร้าตอนนี้เลย บอกว่ากดตรงไหน สินค้าเบอร์อะไร', 'local');
-  if (t > 100 && lastMove('demo') === -Infinity) return showHint('โชว์สินค้าให้ดูใกล้ ๆ หรือลองใช้ให้ดูเลย', 'local');
+  if (t > 100 && lastMove('demo') === -Infinity) return showHint(category().demo, 'local');
+  if (t > 45 && t < 110 && !S.talkHinted) { S.talkHinted = true; return showHint(`ลูกค้า${category().name}อยากรู้: ${category().talk[0]}`, 'local'); }
   if (t > 130 && lastMove('proof') === -Infinity) return showHint('เพิ่มความน่าเชื่อ เล่ารีวิวลูกค้าหรือยอดขาย', 'local');
 }
 
@@ -840,7 +850,7 @@ function renderTp() {
 }
 function startPrompter() {
   if (!settings.prompter) return;
-  S.tpPlaying = !rehearsal(); // in rehearsal notes stay put until the host scrolls them
+  S.tpPlaying = true; // notes start scrolling as soon as the session starts
   renderTp();
   let last = performance.now();
   const step = (now) => {
@@ -1347,7 +1357,7 @@ async function callAi(t, newText) {
     moves_so_far: movesSoFar || 'none yet',
     open_questions: S.pending.filter((q) => !q.answered && t - q.t < 60).map((q) => ({ id: q.id, text: q.text, age: Math.round(t - q.t) })),
     recent_comments: S.chat.slice(-10),
-    check_rules: settings.strict,
+    check_rules: rulesOn(),
     rival_platforms: RIVAL_PLATFORMS[settings.skin],
     transcript_earlier: S.finals.filter((f) => f.t < S.aiTranscriptMark && t - f.t < 120).map((f) => f.text).join(' '),
     transcript_latest: newText.map((f) => f.text).join(' '),
@@ -1366,7 +1376,7 @@ async function callAi(t, newText) {
     S.aiQueue.push(...(out.comments || []).map((c) => ({ ...c, expires: now + 30 })));
     for (const id of out.answered_question_ids || []) { const q = S.pending.find((x) => x.id === id); if (q) markAnswered(q, now); }
     if (body.transcript_latest.trim()) for (const [k, v] of Object.entries(out.moves || {})) if (v) recordMove(k, now);
-    if (settings.strict && body.transcript_latest.trim()) {
+    if (rulesOn() && body.transcript_latest.trim()) {
       for (const v of out.violations || []) {
         const rule = RULE_BY_ID[v.rule];
         if (rule && v.quote) registerViolation({ ...rule, severity: v.severity === 2 ? 2 : 1 }, v.quote, v.quote, now, 'ai');
@@ -1603,7 +1613,7 @@ function saveHistory(r) {
 
 const LOCAL_FIX = {
   hook: ['เปิดไลฟ์ให้ดึงคนตั้งแต่ 3 วินาทีแรก', (p) => `วันนี้${p.name}เหลือแค่ ${money(num(p.price))} บาท ใครเพิ่งเข้ามากดหัวใจรอเลย!`],
-  pitch: ['บอกจุดเด่นให้เจาะจง เชื่อมกับปัญหาลูกค้า', (p) => `ใครมีปัญหา... ${p.name}ช่วยได้ เพราะ... ดูนะคะ ใช้แล้วเป็นแบบนี้`],
+  pitch: ['บอกจุดเด่นให้เจาะจง เชื่อมกับปัญหาลูกค้า', (p) => category().pitch.replace('{name}', p.name)],
   trust: ['เพิ่มความน่าเชื่อถือด้วยรีวิวหรือยอดขาย', () => 'ตัวนี้ขายไปแล้วกว่า 1,000 ชิ้น รีวิวลูกค้าบอกว่า...'],
   offer: ['บอกราคาให้ชัด เทียบราคาปกติ และเร่งด้วยเวลา/จำนวน', (p) => `ปกติ ${money(num(p.orig) || num(p.price) * 2)} บาท ในไลฟ์นี้เหลือ ${money(num(p.price))} บาท อีก 5 นาทีหมดโปรนะคะ`],
   close: ['ชวนกดตะกร้าซ้ำทุก 2–3 นาที บอกว่ากดตรงไหน', () => 'กดตะกร้าสีส้มด้านล่าง เลือกเบอร์ 1 ได้เลยค่ะ นับถอยหลัง 3 2 1!'],
@@ -1685,7 +1695,8 @@ function renderResult(r, m, ai, blob) {
   sp.replaceChildren(...items.map((t) => el('li', null, t)));
 
   const vl = $('#violationList');
-  if (!settings.strict) vl.replaceChildren(el('li', 'ok', 'ปิดการตรวจคำต้องห้ามไว้ในรอบนี้'));
+  if (settings.skin !== 'tiktok') vl.replaceChildren(el('li', 'ok', 'หน้าจอแบบ Shopee Live ไม่มีการตรวจคำต้องห้าม'));
+  else if (!settings.strict) vl.replaceChildren(el('li', 'ok', 'ปิดการตรวจคำต้องห้ามไว้ในรอบนี้'));
   else if (!m.srOK) vl.replaceChildren(el('li', 'ok', 'ระบบไม่ได้ยินคำพูด จึงตรวจคำต้องห้ามไม่ได้'));
   else if (!m.violations.length) vl.replaceChildren(el('li', 'ok', '✅ ไม่พบคำต้องห้ามหรือการอ้างเกินจริง'));
   else vl.replaceChildren(...m.violations.map((v) => {
