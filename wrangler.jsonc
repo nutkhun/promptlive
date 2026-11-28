@@ -11,9 +11,13 @@
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": ["/api/*", "/admin", "/admin/*"]
   },
-  // Models used by the AI endpoints. The API key is a secret: ANTHROPIC_API_KEY.
+  // Usage log, session summaries and admin settings (Cloudflare D1, free plan).
+  "d1_databases": [
+    { "binding": "DB", "database_name": "promptlive-db", "database_id": "f8a6b814-cfd6-43f4-90a4-cff353ef1788", "migrations_dir": "migrations" }
+  ],
+  // Default models (the admin dashboard can change them). Secrets: ANTHROPIC_API_KEY, ADMIN_PASSWORD.
   "vars": {
     "LIVE_MODEL": "claude-opus-5-5",
     "REPORT_MODEL": "claude-opus-5-5"

@@ -1,12 +1,16 @@
-// PromptLive Worker: serves the static app and two AI endpoints.
-//   POST /api/live    -> live "director": audience comments, coaching hint, window score
-//   POST /api/report  -> end-of-session scored report
-//   GET  /api/status  -> whether AI is configured
-// The Anthropic API key is a Worker secret (ANTHROPIC_API_KEY); it never reaches the browser.
+// PromptLive Worker: serves the static app, the AI endpoints and the admin dashboard.
+//   POST /api/live     -> live "director": audience comments, coaching hint, window score
+//   POST /api/report   -> end-of-session scored report
+//   POST /api/session  -> anonymous session summary (for the admin dashboard)
+//   GET  /api/status   -> whether AI is available right now
+//   /admin, /api/admin/* -> password-protected dashboard (see admin.js)
+// Secrets: ANTHROPIC_API_KEY, ADMIN_PASSWORD. Usage and settings live in D1 (binding DB).
 import Anthropic from '@anthropic-ai/sdk';
+import { handleAdmin, getSettings, todayCost, bangkokDay, priceOf } from './admin.js';
 
 const MAX_LIVE_BODY = 40_000;
 const MAX_REPORT_BODY = 120_000;
+const MAX_SESSION_BODY = 4_000;
 const MOVE_KEYS = ['greet', 'benefit', 'demo', 'proof', 'price', 'urgency', 'cta', 'engage'];
 const CRITERIA = ['hook', 'pitch', 'trust', 'offer', 'close', 'engage'];
 const RULE_IDS = ['medical', 'absolute', 'result', 'offplatform', 'platform', 'profanity', 'disparage'];
@@ -15,38 +19,64 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
 });
 
+// Is AI allowed right now? Checks the key, the admin on/off switch and today's budget.
+async function aiState(env) {
+  const settings = await getSettings(env);
+  if (!env.ANTHROPIC_API_KEY) return { ok: false, reason: 'no_key', settings };
+  if (!settings.ai_enabled) return { ok: false, reason: 'disabled', settings };
+  if (settings.daily_budget_usd > 0 && (await todayCost(env)) >= settings.daily_budget_usd) return { ok: false, reason: 'budget', settings };
+  return { ok: true, reason: '', settings };
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
+    const path = url.pathname;
+    if (path === '/admin' || path.startsWith('/admin/') || path.startsWith('/api/admin/')) return handleAdmin(request, env, url);
+    if (!path.startsWith('/api/')) return env.ASSETS.fetch(request);
 
-    if (url.pathname === '/api/status') return json({ ai: Boolean(env.ANTHROPIC_API_KEY) });
+    if (path === '/api/status') {
+      const st = await aiState(env);
+      return json({ ai: st.ok, reason: st.reason, live_interval_sec: st.settings.live_interval_sec });
+    }
     if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
-    if (!env.ANTHROPIC_API_KEY) return json({ error: 'ai_not_configured' }, 503);
 
-    // Only this site's own pages may call the AI endpoints.
-    const origin = request.headers.get('origin');
-    if (origin !== url.origin) return json({ error: 'forbidden' }, 403);
-
+    // Only this site's own pages may call these endpoints.
+    if (request.headers.get('origin') !== url.origin) return json({ error: 'forbidden' }, 403);
     if (env.AI_LIMIT) {
       const ip = request.headers.get('cf-connecting-ip') || 'unknown';
       const { success } = await env.AI_LIMIT.limit({ key: ip });
       if (!success) return json({ error: 'rate_limited' }, 429);
     }
 
-    const route = url.pathname === '/api/live' ? 'live' : url.pathname === '/api/report' ? 'report' : null;
+    const route = { '/api/live': 'live', '/api/report': 'report', '/api/session': 'session' }[path];
     if (!route) return json({ error: 'not_found' }, 404);
-
     const raw = await request.text();
-    if (raw.length > (route === 'live' ? MAX_LIVE_BODY : MAX_REPORT_BODY)) return json({ error: 'too_large' }, 413);
+    if (raw.length > { live: MAX_LIVE_BODY, report: MAX_REPORT_BODY, session: MAX_SESSION_BODY }[route]) return json({ error: 'too_large' }, 413);
     let body;
     try { body = JSON.parse(raw); } catch { return json({ error: 'bad_json' }, 400); }
 
-    const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+    if (route === 'session') {
+      ctx.waitUntil(saveSession(env, body).catch((e) => console.error('session save failed', e)));
+      return json({ ok: true });
+    }
+
+    const st = await aiState(env);
+    if (!st.ok) return json({ error: st.reason }, 503);
+    const model = route === 'live' ? st.settings.live_model : st.settings.report_model;
+    const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, ...(env.ANTHROPIC_BASE_URL ? { baseURL: env.ANTHROPIC_BASE_URL } : {}) });
+    const started = Date.now();
+    const log = (status, response) => ctx.waitUntil(logCall(env, {
+      route, session_id: body.session_id, model: response?.model || model, usage: response?.usage, ms: Date.now() - started, status,
+    }).catch((e) => console.error('usage log failed', e)));
     try {
-      if (route === 'live') return json(cleanLive(await callClaude(client, env.LIVE_MODEL, 'low', 3000, LIVE_SYSTEM, liveSchema(), liveUser(body)), body));
-      return json(cleanReport(await callClaude(client, env.REPORT_MODEL, 'medium', 12000, REPORT_SYSTEM, reportSchema(), reportUser(body))));
+      const { out, response } = route === 'live'
+        ? await callClaude(client, model, 'low', 3000, LIVE_SYSTEM, liveSchema(), liveUser(body))
+        : await callClaude(client, model, 'medium', 12000, REPORT_SYSTEM, reportSchema(), reportUser(body));
+      log('ok', response);
+      return json(route === 'live' ? cleanLive(out, body) : cleanReport(out));
     } catch (error) {
+      log(error.code || (error instanceof Anthropic.APIError ? `http_${error.status}` : 'error'), error.response);
       if (error instanceof Anthropic.RateLimitError) return json({ error: 'ai_busy' }, 429);
       if (error instanceof Anthropic.AuthenticationError) return json({ error: 'ai_key_invalid' }, 502);
       if (error instanceof Anthropic.APIError) return json({ error: 'ai_error', status: error.status }, 502);
@@ -57,7 +87,7 @@ export default {
 
 async function callClaude(client, model, effort, maxTokens, system, schema, userText) {
   const response = await client.beta.messages.create({
-    model: model || 'claude-opus-5-5',
+    model,
     max_tokens: maxTokens,
     betas: ['server-side-fallback-2026-07-01'],
     fallbacks: 'default',
@@ -65,10 +95,50 @@ async function callClaude(client, model, effort, maxTokens, system, schema, user
     output_config: { effort, format: { type: 'json_schema', schema } },
     messages: [{ role: 'user', content: userText }],
   });
-  if (response.stop_reason === 'refusal') throw new Error('refused');
-  if (response.stop_reason === 'max_tokens') throw new Error('truncated');
+  const fail = (code) => Object.assign(new Error(code), { code, response });
+  if (response.stop_reason === 'refusal') throw fail('refused');
+  if (response.stop_reason === 'max_tokens') throw fail('truncated');
   const text = response.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-  return JSON.parse(text);
+  try { return { out: JSON.parse(text), response }; } catch { throw fail('bad_output'); }
+}
+
+/* ---------------- usage + session logging (D1) ---------------- */
+async function logCall(env, { route, session_id, model, usage, ms, status }) {
+  if (!env.DB) return;
+  const u = usage || {};
+  const inTok = u.input_tokens || 0, outTok = u.output_tokens || 0;
+  const cr = u.cache_read_input_tokens || 0, cw = u.cache_creation_input_tokens || 0;
+  const p = priceOf(model);
+  const cost = (inTok * p.in + outTok * p.out + cr * p.cr + cw * p.cw) / 1e6;
+  const now = Date.now();
+  await env.DB.prepare(`INSERT INTO ai_calls (ts, day, session_id, route, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, latency_ms, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(now, bangkokDay(now), typeof session_id === 'string' ? session_id.slice(0, 40) : null, route, String(model).slice(0, 60), inTok, outTok, cr, cw, cost, ms, String(status).slice(0, 40))
+    .run();
+}
+
+const int = (v, max = 1e9) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(0, Math.min(max, n)) : null; };
+const pickStr = (v, allowed) => (allowed.includes(v) ? v : null);
+
+async function saveSession(env, b) {
+  if (!env.DB || typeof b.id !== 'string' || !/^[\w-]{8,40}$/.test(b.id)) return;
+  const now = Date.now();
+  if (b.phase === 'start') {
+    await env.DB.prepare(`INSERT OR IGNORE INTO sessions (id, started_at, day, mode, skin, category, difficulty, minutes, device, installed, ai)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(b.id, now, bangkokDay(now), pickStr(b.mode, ['rehearsal', 'live']), pickStr(b.skin, ['tiktok', 'shopee']),
+        typeof b.category === 'string' ? b.category.slice(0, 20) : null, pickStr(b.difficulty, ['easy', 'normal', 'hard']),
+        int(b.minutes, 120), pickStr(b.device, ['phone', 'desktop']), b.installed ? 1 : 0, b.ai ? 1 : 0)
+      .run();
+    return;
+  }
+  if (b.phase === 'end') {
+    await env.DB.prepare(`UPDATE sessions SET ended_at = ?, duration_sec = ?, score = ?, score_source = ?, peak_viewers = ?, purchases = ?,
+      questions = ?, answered = ?, violations = ?, suspended = ? WHERE id = ?`)
+      .bind(now, int(b.duration_sec, 7200), int(b.score, 100), pickStr(b.score_source, ['ai', 'offline', 'none']), int(b.peak_viewers),
+        int(b.purchases), int(b.questions), int(b.answered), int(b.violations), b.suspended ? 1 : 0, b.id)
+      .run();
+  }
 }
 
 /* ---------------- live director ---------------- */

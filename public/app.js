@@ -111,6 +111,7 @@ function saveSettings() {
 /* ---------------- home / setup ---------------- */
 let activeItem = 0;
 let aiAvailable = false;
+let aiReason = '';
 
 function toastHome(text) {
   const t = el('div', 'toast-home', text);
@@ -214,11 +215,14 @@ async function checkAi() {
     const r = await fetch('/api/status', { cache: 'no-store' });
     const j = r.ok ? await r.json() : { ai: false };
     aiAvailable = !!j.ai;
+    aiReason = j.reason || '';
+    if (j.live_interval_sec) CONFIG.aiEverySec = j.live_interval_sec;
   } catch { aiAvailable = false; }
   box.classList.toggle('on', aiAvailable);
   box.textContent = aiAvailable
     ? '✅ AI ผู้ชมและโค้ชพร้อม: คอมเมนต์จะตอบสนองต่อสิ่งที่คุณพูด และได้รายงานจาก AI'
-    : '⚪ ยังไม่ได้เปิด AI: ใช้โหมดออฟไลน์ คอมเมนต์และคะแนนมาจากระบบในเครื่อง';
+    : aiReason === 'budget' ? '⏸️ AI พักชั่วคราว (ใช้งบประจำวันครบแล้ว) ใช้โหมดออฟไลน์ไปก่อน'
+      : '⚪ AI ปิดอยู่: ใช้โหมดออฟไลน์ คอมเมนต์และคะแนนมาจากระบบในเครื่อง';
 }
 
 /* ---------- basket editor ---------- */
@@ -975,6 +979,11 @@ function beginSession() {
   });
   S.limit = (rehearsal() ? settings.minutes : CONFIG.liveMaxMinutes) * 60;
   S.viewers = rehearsal() ? DIFF[settings.difficulty].start : 0;
+  S.sessionId = crypto.randomUUID ? crypto.randomUUID() : `s${Date.now()}${Math.random().toString(36).slice(2, 10)}`;
+  reportSession({
+    phase: 'start', mode: settings.mode, skin: settings.skin, category: settings.category, difficulty: settings.difficulty,
+    minutes: rehearsal() ? settings.minutes : CONFIG.liveMaxMinutes, device: isPhone() ? 'phone' : 'desktop', installed: isStandalone(), ai: aiOn(),
+  });
   if (settings.record) startRecording();
   navigator.wakeLock?.request('screen').then((w) => (S.wake = w)).catch(() => {});
   S.timerId = setInterval(tick, 100);
@@ -1321,6 +1330,12 @@ function updateSpecials(t) {
   }
 }
 
+// Anonymous session summary for the admin dashboard (no transcript, no personal data).
+function reportSession(data) {
+  if (!S.sessionId) return;
+  fetch('/api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: S.sessionId, ...data }), keepalive: true }).catch(() => {});
+}
+
 /* ---------------- AI director ---------------- */
 const aiOn = () => aiAvailable && rehearsal() && !S.aiDisabled;
 
@@ -1340,6 +1355,7 @@ async function callAi(t, newText) {
   const p = pinned();
   const movesSoFar = CHECKS.filter(([k]) => lastMove(k) > -Infinity).map(([k, l]) => `${l}${REPEATABLE.has(k) ? ` (ล่าสุด ${Math.round(t - lastMove(k))} วิที่แล้ว)` : ''}`).join(', ');
   const body = {
+    session_id: S.sessionId,
     category: category().name,
     product: { name: p?.name, price: num(p?.price), orig: num(p?.orig) },
     others: products().filter((x) => x !== p).map((x) => x.name),
@@ -1433,6 +1449,10 @@ async function endSession() {
     ai = await requestReport(metrics);
   }
   const result = computeScore(metrics, ai);
+  reportSession({
+    phase: 'end', duration_sec: metrics.D, score: result.overall, score_source: result.source, peak_viewers: metrics.viewers.peak,
+    purchases: metrics.purchases, questions: metrics.asked, answered: metrics.answered, violations: metrics.violations.length, suspended: !!metrics.suspended,
+  });
   saveHistory(result);
   renderResult(result, metrics, ai, blob);
   $('#processing').hidden = true;
@@ -1493,6 +1513,7 @@ async function requestReport(m) {
   let transcript = lines.join('\n');
   if (transcript.length > 15000) transcript = `${transcript.slice(0, 4500)}\n...(ตัดช่วงกลาง)...\n${transcript.slice(-10000)}`;
   const body = {
+    session_id: S.sessionId,
     mode: settings.mode, screen: settings.skin, difficulty: settings.difficulty, duration: m.D,
     category: category().name,
     products: products().map((p) => ({ name: p.name, price: num(p.price), orig: num(p.orig) })),

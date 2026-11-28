@@ -33,6 +33,18 @@ Honesty limits: no words heard → max 30; under 120 transcript characters/min �
 the time → max 45; no price or no call to action → max 60; each silence over 30 s → −5;
 each prohibited-word strike → −5 (max −30); live cut by violations → max 25.
 
+## Admin dashboard
+
+**https://promptlive.getworkdone.space/admin** (password = Worker secret `ADMIN_PASSWORD`)
+
+- AI cost today / 7 / 30 days in baht and USD, from the token counts Claude returns on every call
+- cost per rehearsal, cost by feature and model, daily cost and session charts
+- recent sessions (anonymous summaries only, no transcripts or personal data) and recent AI errors
+- settings: AI on/off, live and report models, daily budget cap (AI pauses when reached),
+  live comment interval, THB rate; estimated cost of a 15-minute rehearsal per model
+
+Data lives in Cloudflare D1 (`promptlive-db`, schema in `migrations/`).
+
 ## Setup
 
 ### AI key (required for the AI audience and report)
@@ -52,9 +64,14 @@ npx wrangler dev
 ```
 Then open http://localhost:8787 (camera access needs `https://` or `localhost`).
 
+### Admin password
+```bash
+npx wrangler secret put ADMIN_PASSWORD
+```
+
 ### Deploy
 ```bash
-npm install && npx wrangler deploy
+npm install && npx wrangler d1 migrations apply promptlive-db --remote && npx wrangler deploy
 ```
 Serves `public/` and the Worker on the Cloudflare Workers free plan, at `promptlive.getworkdone.space`.
 
@@ -62,5 +79,7 @@ Serves `public/` and the Worker on the Cloudflare Workers free plan, at `promptl
 - `public/index.html`, `public/styles.css`: screens
 - `public/app.js`: camera, audience simulation, coach, AI calls, scoring, recording (tunables in `CONFIG`)
 - `public/data.js`: product categories and Thai chat content
-- `src/worker.js`: AI endpoints (prompts, JSON schemas, rate limit)
+- `src/worker.js`: AI endpoints (prompts, JSON schemas, rate limit, usage logging)
+- `src/admin.js`, `public/admin/`: admin dashboard (login, settings, pricing, summaries)
+- `migrations/`: D1 database schema
 - `wrangler.jsonc`: Cloudflare config

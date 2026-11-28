@@ -1,0 +1,212 @@
+// Admin dashboard back end: password login, settings, pricing and usage summaries.
+// The dashboard page itself lives in public/admin/ and is only served after login.
+
+// USD per million tokens. in = input, out = output (thinking included), cr = cache read, cw = cache write (5-min).
+export const PRICES = {
+  'claude-opus-5-5': { label: 'Claude Opus 5.5', in: 4, out: 20, cr: 0.2, cw: 5 },
+  'claude-sonnet-5-5': { label: 'Claude Sonnet 5.5', in: 2, out: 10, cr: 0.1, cw: 2.5 },
+  'claude-haiku-5-5': { label: 'Claude Haiku 5.5', in: 0.1, out: 0.5, cr: 0.01, cw: 0.125 },
+  'claude-opus-5': { label: 'Claude Opus 5', in: 5, out: 25, cr: 0.5, cw: 6.25 },
+  'claude-opus-4-8': { label: 'Claude Opus 4.8', in: 5, out: 25, cr: 0.5, cw: 6.25 },
+  'claude-sonnet-5': { label: 'Claude Sonnet 5', in: 2, out: 10, cr: 0.2, cw: 2.5 },
+};
+export const MODEL_CHOICES = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'];
+const PRICE_KEYS = Object.keys(PRICES).sort((a, b) => b.length - a.length);
+export function priceOf(model) {
+  const m = String(model || '');
+  return PRICES[m] || PRICES[PRICE_KEYS.find((k) => m.startsWith(k))] || PRICES['claude-opus-5-5'];
+}
+
+export const bangkokDay = (ms) => new Date(ms + 7 * 3600e3).toISOString().slice(0, 10);
+
+const defaults = (env) => ({
+  ai_enabled: true,
+  live_model: env.LIVE_MODEL || 'claude-opus-5-5',
+  report_model: env.REPORT_MODEL || 'claude-opus-5-5',
+  daily_budget_usd: 20,
+  live_interval_sec: 15,
+  thb_rate: 33,
+});
+
+let settingsCache = null;
+let settingsAt = 0;
+export async function getSettings(env) {
+  if (settingsCache && Date.now() - settingsAt < 15000) return settingsCache;
+  const s = defaults(env);
+  if (env.DB) {
+    try {
+      const { results } = await env.DB.prepare('SELECT key, value FROM settings').all();
+      for (const r of results) if (r.key in s) s[r.key] = JSON.parse(r.value);
+    } catch (e) { console.error('settings read failed', e); }
+  }
+  settingsCache = s;
+  settingsAt = Date.now();
+  return s;
+}
+
+let costCache = { day: '', value: 0, at: 0 };
+export async function todayCost(env) {
+  if (!env.DB) return 0;
+  const day = bangkokDay(Date.now());
+  if (costCache.day === day && Date.now() - costCache.at < 15000) return costCache.value;
+  try {
+    const r = await env.DB.prepare('SELECT COALESCE(SUM(cost_usd), 0) AS c FROM ai_calls WHERE day = ?').bind(day).first();
+    costCache = { day, value: r.c, at: Date.now() };
+    return r.c;
+  } catch { return 0; }
+}
+
+/* ---------------- auth ---------------- */
+const COOKIE = 'pl_admin';
+const enc = new TextEncoder();
+async function hmac(key, msg) {
+  const k = await crypto.subtle.importKey('raw', enc.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', k, enc.encode(msg));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+function safeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let r = 0;
+  for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+async function isAuthed(request, env) {
+  if (!env.ADMIN_PASSWORD) return false;
+  const c = (request.headers.get('cookie') || '').split(/;\s*/).find((x) => x.startsWith(`${COOKIE}=`));
+  if (!c) return false;
+  const [exp, sig] = c.slice(COOKIE.length + 1).split('.');
+  if (!exp || !sig || Number(exp) < Date.now()) return false;
+  return safeEqual(sig, await hmac(env.ADMIN_PASSWORD, `admin:${exp}`));
+}
+
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+});
+
+function loginPage(message = '', status = 200) {
+  const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  return new Response(`<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PromptLive Admin</title><meta name="robots" content="noindex"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600&family=Prompt:wght@600;700&display=swap"><link rel="stylesheet" href="/styles.css">
+<style>.login{max-width:380px;margin:12vh auto 0;padding:0 16px;display:flex;flex-direction:column;gap:16px}.login form{display:flex;flex-direction:column;gap:12px}.err{color:var(--bad);margin:0}</style></head>
+<body><main class="login"><div class="logo"><span class="logo-dot"></span>PromptLive Admin</div>
+<form method="post" action="/admin/login" class="card"><label class="lbl" for="pw">รหัสผ่านแอดมิน</label><input id="pw" name="password" type="password" autocomplete="current-password" required autofocus style="font:inherit;color:var(--text);background:var(--panel2);border:1.5px solid var(--line);border-radius:12px;padding:12px 14px">
+${message ? `<p class="err">${esc(message)}</p>` : ''}<button class="cta" type="submit">เข้าสู่ระบบ</button></form></main></body></html>`,
+  { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
+}
+
+export async function handleAdmin(request, env, url) {
+  const path = url.pathname;
+  const sameOrigin = request.headers.get('origin') === url.origin;
+
+  if (path === '/admin/login' && request.method === 'POST') {
+    if (!sameOrigin) return loginPage('คำขอไม่ถูกต้อง', 403);
+    if (env.AI_LIMIT) {
+      const { success } = await env.AI_LIMIT.limit({ key: `login:${request.headers.get('cf-connecting-ip') || ''}` });
+      if (!success) return loginPage('ลองหลายครั้งเกินไป รอสักครู่แล้วลองใหม่', 429);
+    }
+    if (!env.ADMIN_PASSWORD) return loginPage('ยังไม่ได้ตั้งรหัสผ่านแอดมิน (ADMIN_PASSWORD) ใน Cloudflare', 503);
+    const form = await request.formData();
+    const pw = String(form.get('password') || '');
+    const ok = safeEqual(await hmac('pw-check', pw), await hmac('pw-check', env.ADMIN_PASSWORD));
+    if (!ok) return loginPage('รหัสผ่านไม่ถูกต้อง', 401);
+    const exp = Date.now() + 7 * 864e5;
+    const sig = await hmac(env.ADMIN_PASSWORD, `admin:${exp}`);
+    return new Response(null, { status: 303, headers: {
+      location: '/admin/',
+      'set-cookie': `${COOKIE}=${exp}.${sig}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=604800`,
+    } });
+  }
+  if (path === '/admin/logout') {
+    return new Response(null, { status: 303, headers: { location: '/admin/', 'set-cookie': `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0` } });
+  }
+
+  const authed = await isAuthed(request, env);
+  if (path.startsWith('/api/admin/')) {
+    if (!authed) return json({ error: 'unauthorized' }, 401);
+    if (path === '/api/admin/summary' && request.method === 'GET') return json(await summary(env));
+    if (path === '/api/admin/settings' && request.method === 'POST') {
+      if (!sameOrigin) return json({ error: 'forbidden' }, 403);
+      let body;
+      try { body = await request.json(); } catch { return json({ error: 'bad_json' }, 400); }
+      return json({ settings: await saveSettings(env, body) });
+    }
+    return json({ error: 'not_found' }, 404);
+  }
+
+  if (!authed) return path === '/admin' || path === '/admin/' || path.endsWith('.html') ? loginPage() : new Response('unauthorized', { status: 401 });
+  if (path === '/admin') return Response.redirect(`${url.origin}/admin/`, 302);
+  const res = await env.ASSETS.fetch(request);
+  const out = new Response(res.body, res);
+  out.headers.set('cache-control', 'no-store');
+  out.headers.set('x-robots-tag', 'noindex');
+  return out;
+}
+
+async function saveSettings(env, b) {
+  const cur = await getSettings(env);
+  const next = { ...cur };
+  if (typeof b.ai_enabled === 'boolean') next.ai_enabled = b.ai_enabled;
+  if (MODEL_CHOICES.includes(b.live_model)) next.live_model = b.live_model;
+  if (MODEL_CHOICES.includes(b.report_model)) next.report_model = b.report_model;
+  const n = (v, lo, hi) => { const x = Number(v); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : null; };
+  const budget = n(b.daily_budget_usd, 0, 1000); if (budget != null) next.daily_budget_usd = Math.round(budget * 100) / 100;
+  const iv = n(b.live_interval_sec, 10, 60); if (iv != null) next.live_interval_sec = Math.round(iv);
+  const fx = n(b.thb_rate, 10, 100); if (fx != null) next.thb_rate = Math.round(fx * 100) / 100;
+  await env.DB.batch(Object.entries(next).map(([k, v]) =>
+    env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(k, JSON.stringify(v))));
+  settingsCache = null;
+  return getSettings(env);
+}
+
+async function summary(env) {
+  const now = Date.now();
+  const days = { today: bangkokDay(now), d7: bangkokDay(now - 6 * 864e5), d30: bangkokDay(now - 29 * 864e5) };
+  const settings = await getSettings(env);
+  const q = (sql, ...b) => env.DB.prepare(sql).bind(...b);
+  const ranges = ['today', 'd7', 'd30'];
+  const stmts = [
+    ...ranges.map((r) => q(`SELECT COUNT(*) AS calls, COALESCE(SUM(cost_usd), 0) AS cost, COALESCE(SUM(status != 'ok'), 0) AS errors FROM ai_calls WHERE day >= ?`, days[r])),
+    ...ranges.map((r) => q(`SELECT COUNT(*) AS sessions, COALESCE(SUM(duration_sec), 0) AS secs, AVG(score) AS avg_score,
+      COALESCE(SUM(installed), 0) AS installed, COALESCE(SUM(suspended), 0) AS suspended, COALESCE(SUM(ai), 0) AS ai_sessions,
+      COALESCE(SUM(ended_at IS NOT NULL), 0) AS finished, COALESCE(SUM(device = 'phone'), 0) AS phone FROM sessions WHERE day >= ?`, days[r])),
+    ...ranges.map((r) => q(`SELECT COALESCE(SUM(cost_usd), 0) AS cost, COUNT(DISTINCT session_id) AS n FROM ai_calls WHERE day >= ? AND session_id IS NOT NULL`, days[r])),
+    q(`SELECT day, COALESCE(SUM(cost_usd), 0) AS cost, COUNT(*) AS calls FROM ai_calls WHERE day >= ? GROUP BY day`, days.d30),
+    q(`SELECT day, COUNT(*) AS n FROM sessions WHERE day >= ? GROUP BY day`, days.d30),
+    q(`SELECT route, model, COUNT(*) AS calls, COALESCE(SUM(cost_usd), 0) AS cost, AVG(input_tokens + cache_read_tokens + cache_write_tokens) AS avg_in,
+      AVG(output_tokens) AS avg_out, AVG(latency_ms) AS avg_ms, COALESCE(SUM(status != 'ok'), 0) AS errors
+      FROM ai_calls WHERE day >= ? GROUP BY route, model ORDER BY cost DESC`, days.d30),
+    q(`SELECT s.*, (SELECT COALESCE(SUM(cost_usd), 0) FROM ai_calls a WHERE a.session_id = s.id) AS cost,
+      (SELECT COUNT(*) FROM ai_calls a WHERE a.session_id = s.id) AS calls FROM sessions s ORDER BY started_at DESC LIMIT 25`),
+    q(`SELECT ts, route, model, status, latency_ms FROM ai_calls WHERE status != 'ok' ORDER BY ts DESC LIMIT 15`),
+    q(`SELECT route, AVG(input_tokens) AS i, AVG(output_tokens) AS o, AVG(cache_read_tokens) AS cr, AVG(cache_write_tokens) AS cw, COUNT(*) AS n
+      FROM ai_calls WHERE status = 'ok' AND day >= ? GROUP BY route`, days.d30),
+  ];
+  const res = (await env.DB.batch(stmts)).map((r) => r.results);
+  const pick = (i) => res[i][0] || {};
+  const kpis = {};
+  ranges.forEach((r, k) => { kpis[r] = { ...pick(k), ...pick(3 + k), ai_cost: pick(6 + k).cost, ai_session_count: pick(6 + k).n }; });
+
+  // Estimated AI cost of one 15-minute rehearsal per model, from observed token use when there is enough of it.
+  const obs = Object.fromEntries((res[14] || []).map((r) => [r.route, r]));
+  const live = obs.live && obs.live.n >= 5 ? obs.live : { i: 1800, o: 900, cr: 1200, cw: 0, n: 0 };
+  const report = obs.report && obs.report.n >= 3 ? obs.report : { i: 6000, o: 3500, cr: 0, cw: 1500, n: 0 };
+  const liveCalls = Math.max(1, Math.round((900 - 8) / settings.live_interval_sec));
+  const callCost = (t, p) => (t.i * p.in + t.o * p.out + t.cr * p.cr + t.cw * p.cw) / 1e6;
+  const estimate = MODEL_CHOICES.map((m) => {
+    const p = PRICES[m];
+    return { model: m, label: p.label, live_per_session: liveCalls * callCost(live, p), report_per_session: callCost(report, p) };
+  });
+
+  return {
+    now, days, settings,
+    status: { has_key: Boolean(env.ANTHROPIC_API_KEY), has_db: Boolean(env.DB) },
+    models: MODEL_CHOICES.map((m) => ({ id: m, ...PRICES[m] })),
+    kpis,
+    daily_cost: res[9],
+    daily_sessions: res[10],
+    by_route: res[11],
+    recent_sessions: res[12],
+    recent_errors: res[13],
+    estimate: { live_calls_per_session: liveCalls, from_observed: { live: live.n >= 5, report: report.n >= 3 }, rows: estimate },
+  };
+}
