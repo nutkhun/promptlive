@@ -412,3 +412,93 @@ textarea { min-height: 200px; line-height: 1.65; resize: vertical; }
 .violations .v-time { color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; margin-right: 6px; }
 .violations .v-text { color: var(--muted); font-size: .88rem; }
 .violations .v-fix { font-size: .88rem; }
+
+/* ---------- phones: everything larger ---------- */
+@media (max-width: 640px) {
+  html, body { font-size: 18px; }
+  .home, .result { gap: 20px; padding-top: 20px; }
+  .logo { font-size: 2.3rem; }
+  .card { padding: 20px 16px; gap: 16px; border-radius: 20px; }
+  .card h2 { font-size: 1.3rem; }
+  .mode b { font-size: 1.15rem; }
+  .mode small, .note, .field label, .lbl, .prices label { font-size: .95rem; }
+  .chip { font-size: 1.05rem; padding: 11px 18px; }
+  .cats { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .cat { font-size: 1rem; padding: 14px 8px; }
+  .cat span { font-size: 2rem; }
+  .pitem { grid-template-columns: 92px 1fr auto; }
+  .pimg { width: 92px; height: 92px; font-size: 2rem; }
+  .prices { grid-template-columns: 1fr 1fr; }
+  .pfields input, input:not([type]), input[inputmode], textarea { font-size: 1.05rem; padding: 12px 14px; }
+  .pimg-actions button { font-size: .95rem; padding: 8px 12px; }
+  .toggle { font-size: 1.05rem; }
+  .toggle input { width: 24px; height: 24px; }
+  .cta, .cta.big { font-size: 1.25rem; padding: 18px 20px; }
+  .ghost { font-size: 1.05rem; padding: 14px 18px; }
+
+  /* live screen */
+  .ui { font-size: 2.15cqh; }
+  .tt-card { height: 13.5%; }
+  .tt-buy { padding: .45em 1.2em; }
+  .coachp { font-size: 2.05cqh; gap: 7px; }
+  .checks span { font-size: .85em; padding: 3px 9px; }
+  .prompter { height: 34%; }
+  .skin-shopee .prompter { height: 30%; }
+  .prompter-text { font-size: 2.7cqh; }
+  .prompter-ctl { font-size: 15px; gap: 6px; }
+  .prompter-ctl button { min-width: 38px; height: 36px; font-size: 16px; }
+  .tp-show { font-size: 16px; padding: 10px 16px; }
+  .pin-ctl { font-size: 16px; }
+  .pin-ctl button { width: 36px; height: 36px; font-size: 22px; }
+  .violation { font-size: 17px; padding: 14px 16px; }
+  .violation b { font-size: 19px; }
+  .ready p { font-size: 1.15rem; }
+  .countdown { font-size: 11rem; }
+  .modal-box { max-width: 340px; padding: 24px; }
+  .modal-box b { font-size: 1.35rem; }
+
+  /* keep the bigger live UI from colliding on narrow screens */
+  .tt-card { height: 15%; padding: .6em; gap: .6em; }
+  .tt-curve { display: none; }
+  .tt-meta, .tt-price { margin-left: 0; }
+  .tt-info { padding-right: 4.6em; }
+  .tt-title { font-size: .95em; }
+  .tt-buy { font-size: 1em; right: .6em; bottom: .6em; }
+  .ui-tiktok .cmts { bottom: 23%; }
+  .ui-tiktok .hearts { bottom: 23%; }
+  .ui-tiktok .toast { bottom: 50%; }
+  .skin-tiktok .pin-ctl { bottom: calc(23.5% + env(safe-area-inset-bottom, 0px)); }
+  .tt-bottom { gap: .3em; }
+  .tt-ic { width: 2.2em; height: 2.2em; }
+  .tt-ic:nth-of-type(2), .tt-ic:nth-of-type(4) { display: none; }
+  .tt-type { padding: .55em .8em; }
+  .tt-follow { padding: .4em .7em; }
+  .tt-hm b { max-width: 5.5em; }
+  .tt-row2 .tt-pill { font-size: .8em; }
+  .sp-tabs { gap: .55em; font-size: .85em; }
+  .sp-search { display: none; }
+  .sp-tab:first-of-type { margin-left: .3em; }
+  .sp-status { font-size: .78em; padding: .2em .45em; }
+  .sp-follow { padding: .4em .7em; }
+  .sp-hm b .js-host { max-width: 5em; }
+  .sp-code b { font-size: 1.3em; }
+  .sp-reward { font-size: .72em; width: 26%; }
+  .sp-task:nth-of-type(3) { display: none; }
+  .skin-shopee .prompter { top: calc(33% + env(safe-area-inset-top, 0px)); height: 29%; }
+  .skin-shopee .tp-show { top: calc(33% + env(safe-area-inset-top, 0px)); }
+  .ui-shopee .cmts { bottom: 15%; max-height: 20%; }
+  .ui-shopee .toast { bottom: 36%; }
+  .sp-quick { bottom: 9.2%; font-size: .9em; }
+  .sp-bottom { gap: .4em; }
+  .sp-ic { width: 2.3em; height: 2.3em; }
+  .sp-type { padding: .6em .8em; }
+
+  /* results */
+  .ring-wrap { width: 170px; height: 170px; }
+  .ring-num b { font-size: 3.3rem; }
+  .grade { font-size: 2.6rem; }
+  .headline { font-size: 1.2rem; }
+  .crit small, .fixes p, .violations .v-text, .violations .v-fix { font-size: 1rem; }
+  .outcomes dd { font-size: 1.7rem; }
+  .transcript { font-size: 1rem; }
+}
