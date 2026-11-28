@@ -101,12 +101,13 @@ const DEFAULT_SCRIPT = `สวัสดีค่ะทุกคน ยินด�
 
 /* ---------------- settings ---------------- */
 const DEFAULTS = {
-  mode: 'rehearsal', minutes: 15, skin: 'shortvideo', difficulty: 'normal',
-  host: 'ร้านผิวใสบายใจ', product: 'เซรั่มวิตามินซี', price: '299', script: DEFAULT_SCRIPT,
+  mode: 'rehearsal', minutes: 15, skin: 'tiktok', difficulty: 'normal',
+  host: 'ร้านผิวใสบายใจ', product: 'เซรั่มวิตามินซี เข้มข้น 30ml', price: '299', orig: '590', productImg: '', script: DEFAULT_SCRIPT,
   prompter: true, record: true,
 };
 let settings = { ...DEFAULTS, ...store.get('pl.settings', {}) };
 if (![CONFIG.demoMinutes, ...CONFIG.rehearsalMinutes].includes(settings.minutes)) settings.minutes = DEFAULTS.minutes;
+if (!['tiktok', 'shopee'].includes(settings.skin)) settings.skin = settings.skin === 'mall' ? 'shopee' : 'tiktok';
 const saveSettings = () => store.set('pl.settings', settings);
 
 function renderHome() {
@@ -147,7 +148,7 @@ function initHome() {
     settings[key] = key === 'minutes' ? Number(c.dataset.value) : c.dataset.value;
     saveSettings(); renderHome();
   }));
-  ['host', 'product', 'price', 'script'].forEach((id) => {
+  ['host', 'product', 'price', 'orig', 'script'].forEach((id) => {
     const input = $('#' + id);
     input.value = settings[id];
     input.addEventListener('input', () => { settings[id] = input.value; saveSettings(); });
@@ -158,6 +159,7 @@ function initHome() {
     input.addEventListener('change', () => { settings[id] = input.checked; saveSettings(); });
   });
   $('#startBtn').addEventListener('click', openStudio);
+  initImagePicker();
   renderHome();
 }
 
@@ -181,6 +183,44 @@ function renderHistory() {
   $('#historySpark').innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-label="แนวโน้มคะแนน"><polyline points="${xy.map((p) => p.map((n) => n.toFixed(1)).join(',')).join(' ')}"/><circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="3.5"/></svg>`;
 }
 
+function renderThumb() {
+  const t = $('#imgThumb');
+  t.style.backgroundImage = settings.productImg ? `url("${settings.productImg}")` : '';
+  t.textContent = settings.productImg ? '' : '🛍️';
+  $('#imgClear').hidden = !settings.productImg;
+}
+function initImagePicker() {
+  renderThumb();
+  $('#productImg').addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      // shrink to a small square so it fits in browser storage
+      const size = 320;
+      const cv = document.createElement('canvas');
+      cv.width = cv.height = size;
+      const sc = Math.max(size / img.width, size / img.height);
+      const w = img.width * sc, h = img.height * sc;
+      cv.getContext('2d').drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+      settings.productImg = cv.toDataURL('image/jpeg', 0.82);
+      URL.revokeObjectURL(url);
+      saveSettings(); renderThumb();
+    };
+    img.src = url;
+    e.target.value = '';
+  });
+  $('#imgClear').addEventListener('click', () => { settings.productImg = ''; saveSettings(); renderThumb(); });
+}
+
+const num = (v) => { const n = Number(String(v).replace(/[^\d.]/g, '')); return Number.isFinite(n) ? n : 0; };
+const fmtK = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M' : n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'K' : String(Math.round(n)));
+const fmtTh = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'ล้าน' : n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'พัน' : String(Math.round(n)));
+const bind = (key, val) => S.ui?.querySelectorAll(`[data-bind="${key}"]`).forEach((e) => (e.textContent = val));
+const uiq = (sel) => S.ui.querySelector(sel);
+const initialOf = (name) => Array.from(String(name).replace(/^[เแโใไ]/, ''))[0] || '•';
+
 /* ---------------- screens ---------------- */
 function showScreen(id) {
   ['home', 'studio', 'result'].forEach((s) => ($('#' + s).hidden = s !== id));
@@ -194,25 +234,53 @@ const elapsed = () => (S.t0 == null ? 0 : (performance.now() - S.t0) / 1000);
 const newBucket = () => ({ aN: 0, speakN: 0, eSum: 0, faceN: 0, seen: 0, facing: 0, smile: 0 });
 const sensor = (k, state) => { const li = $(`#sensors li[data-k="${k}"]`); if (li) li.dataset.state = state; };
 
+function renderStatus(t) {
+  const box = S.ui?.querySelector('.js-status');
+  if (!box) return;
+  box.replaceChildren();
+  if (S.recOn) box.append(el('span', 'rec', '● REC '));
+  const limit = S.limit || (settings.mode === 'rehearsal' ? settings.minutes : CONFIG.liveMaxMinutes) * 60;
+  box.append(document.createTextNode(settings.mode === 'rehearsal'
+    ? `${fmtTime(t)} · เหลือ ${fmtTime(limit - t)}`
+    : (limit - t <= 60 ? `${fmtTime(t)} · เหลือ ${fmtTime(limit - t)}` : fmtTime(t))));
+}
+
 async function openStudio() {
   S = { t0: null, finals: [], interim: '', srResults: 0 };
   showScreen('studio');
   const frame = $('#frame');
   frame.className = `frame skin-${settings.skin} mode-${settings.mode}`;
   document.querySelector('.side').classList.toggle('mode-live-side', settings.mode === 'live');
+  $$('.ui').forEach((u) => (u.hidden = u.dataset.skin !== settings.skin));
+  S.ui = $(`.ui[data-skin="${settings.skin}"]`);
   const host = settings.host.trim() || 'ร้านของฉัน';
-  $('#hostLabel').textContent = host;
-  $('#hostAvatar').textContent = Array.from(host.replace(/^[เแโใไ]/, ''))[0] || 'ร';
-  $('#hostSub').textContent = settings.skin === 'mall' ? '⭐ 4.9 · ผู้ติดตาม 8.2K' : 'ผู้ติดตาม 12.4K';
-  $('#followBtn').textContent = settings.skin === 'mall' ? 'ติดตามร้าน' : 'ติดตาม';
-  $('#pName').textContent = settings.product.trim() || 'สินค้าของฉัน';
-  $('#pPrice').textContent = '฿' + (settings.price.trim() || '0');
-  $('#modeTag').textContent = settings.mode === 'rehearsal' ? `ซ้อม · ${settings.minutes} นาที` : 'อัดไลฟ์';
-  $('#timer').textContent = '00:00';
-  $('#viewerCount').textContent = '0';
-  $('#cartCount').textContent = '0';
-  $('#recDot').hidden = true;
-  ['comments', 'gifts', 'hearts'].forEach((id) => $('#' + id).replaceChildren());
+  const price = num(settings.price), orig = num(settings.orig);
+  S.ui.querySelectorAll('.js-host').forEach((e) => (e.textContent = host));
+  S.ui.querySelectorAll('.js-host-av').forEach((e) => (e.textContent = initialOf(host)));
+  S.ui.querySelectorAll('.js-product').forEach((e) => (e.textContent = settings.product.trim() || 'สินค้าของฉัน'));
+  S.ui.querySelectorAll('.js-price').forEach((e) => (e.textContent = price.toLocaleString('en-US')));
+  S.ui.querySelectorAll('.js-price-int').forEach((e) => (e.textContent = price.toLocaleString('en-US')));
+  S.ui.querySelectorAll('.js-orig').forEach((e) => (e.textContent = orig > price ? `฿${orig.toLocaleString('en-US')}.00` : ''));
+  S.ui.querySelectorAll('.js-off').forEach((e) => (e.textContent = orig > price ? `-${Math.round((1 - price / orig) * 100)}%` : ''));
+  S.ui.querySelectorAll('.js-pimg').forEach((e) => {
+    e.style.backgroundImage = settings.productImg ? `url("${settings.productImg}")` : '';
+    e.dataset.emoji = settings.productImg ? '' : '1';
+  });
+  S.ui.querySelectorAll('.js-pimg').forEach((e) => {
+    [...e.childNodes].filter((n) => n.nodeType === 3).forEach((n) => n.remove());
+    if (!settings.productImg) e.append(document.createTextNode('🛍️'));
+  });
+  S.likes = 800 + Math.floor(Math.random() * 3000);
+  S.shares = Math.floor(Math.random() * 20);
+  S.viewed = 0;
+  S.viewers = 0;
+  S.gifters = {};
+  S.recOn = false;
+  bind('likesK', fmtK(S.likes)); bind('likesTh', fmtTh(S.likes)); bind('shares', String(S.shares));
+  bind('viewers', '0'); bind('viewed', '0');
+  S.ui.querySelectorAll('.js-comments, .js-gifts, .js-hearts, .js-gifters').forEach((e) => e.replaceChildren());
+  S.ui.querySelectorAll('.js-toast').forEach((e) => (e.hidden = true));
+  renderStatus(0);
   $('#coach').hidden = true;
   $('#liveTranscript').replaceChildren(el('span', 'muted', 'ยังไม่มีข้อความ'));
   ['cam', 'mic', 'face', 'speech', 'rec'].forEach((k) => sensor(k, 'wait'));
@@ -498,13 +566,13 @@ function startRecording() {
   S.recorder.ondataavailable = (e) => { if (e.data && e.data.size) S.chunks.push(e.data); };
   S.recorder.start(1000);
   sensor('rec', 'ok');
-  $('#recDot').hidden = false;
+  S.recOn = true;
 }
 
 function stopRecording() {
   return new Promise((resolve) => {
     const r = S.recorder;
-    const done = () => { S.recording = false; cancelAnimationFrame(S.drawRaf); };
+    const done = () => { S.recording = false; S.recOn = false; cancelAnimationFrame(S.drawRaf); };
     if (!r || r.state === 'inactive') { done(); resolve(null); return; }
     r.onstop = () => { done(); resolve(S.chunks.length ? new Blob(S.chunks, { type: r.mimeType || 'video/webm' }) : null); };
     try { r.stop(); } catch { done(); resolve(null); }
@@ -550,6 +618,7 @@ function beginSession() {
   S.timerId = setInterval(tick, 100);
   if (settings.mode === 'rehearsal') {
     S.viewers = baseViewers() * 0.25;
+    introMessages();
     scheduleComment(1200);
   }
   startPrompter();
@@ -574,10 +643,8 @@ function onSecond(t) {
     seen: b.faceN ? b.seen / b.faceN : null,
   });
   S.bucket = newBucket();
-  $('#timer').textContent = fmtTime(t);
   const left = S.limit - t;
-  if (settings.mode === 'rehearsal') $('#modeTag').textContent = `ซ้อม · เหลือ ${fmtTime(left)}`;
-  else if (left <= 60) $('#modeTag').textContent = `เหลือ ${fmtTime(left)}`;
+  renderStatus(t);
   if (settings.mode === 'rehearsal') {
     updateMood(t);
     updateViewers(t);
@@ -618,7 +685,10 @@ function updateViewers(t) {
   const target = baseViewers() * growth * (0.35 + S.mood * 1.4);
   S.viewers += (target - S.viewers) * 0.07 + (Math.random() - 0.5) * S.viewers * 0.02;
   S.viewers = Math.max(3, S.viewers);
-  $('#viewerCount').textContent = fmtCount(Math.round(S.viewers));
+  bind('viewers', fmtCount(Math.round(S.viewers)));
+  S.viewed += Math.max(0, Math.round(S.viewers * (0.004 + S.mood * 0.012) * Math.random()));
+  bind('viewed', fmtCount(S.viewed));
+  if (Math.random() < 0.08 + S.mood * 0.15) { S.shares++; bind('shares', String(S.shares)); }
 }
 
 function randomName() {
@@ -628,14 +698,58 @@ function randomName() {
 }
 const fillTemplate = (s) => s.replaceAll('{product}', settings.product || 'สินค้า').replaceAll('{price}', settings.price || '');
 
-function addComment(name, text, cls) {
-  const box = $('#comments');
-  const c = el('div', `cm ${cls || ''}`);
-  c.append(el('b', 'cm-name', name), el('span', null, text));
-  box.append(c);
+function pushComment(node) {
+  const box = uiq('.js-comments');
+  box.append(node);
   while (box.children.length > 8) box.firstElementChild.remove();
+}
+
+function addComment(name, text, cls, opts = {}) {
+  const c = el('div', `cm ${cls || ''}`);
+  const t = el('span', 'cm-text', text);
+  if (settings.skin === 'tiktok') {
+    const avatar = el('span', 'cav', initialOf(name));
+    avatar.style.setProperty('--h', String([...name].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 360, 7)));
+    const body = el('div');
+    const nm = el('span', 'cm-name', name);
+    if (opts.host) nm.append(el('span', 'host-badge', 'Host'));
+    body.append(nm, t);
+    c.append(avatar, body);
+  } else {
+    if (opts.host) c.append(el('span', 'ico', '📌'), el('span', 'host-badge', 'Host'));
+    c.append(el('span', 'cm-name', `${name}:`), t);
+    if (opts.host) c.classList.add('pin');
+  }
+  pushComment(c);
   S.comments++;
   return c;
+}
+
+function addJoin(name) {
+  if (settings.skin === 'tiktok') pushComment(el('div', 'cm sys', `👋 ${name} เข้าร่วมแล้ว`));
+  else pushComment(el('div', 'cm join', `${name} กำลังดู Live`));
+}
+
+function introMessages() {
+  const host = settings.host.trim() || 'ร้านของฉัน';
+  const price = num(settings.price).toLocaleString('en-US');
+  if (settings.skin === 'shopee') {
+    const sys = el('div', 'cm sys');
+    sys.append(el('span', 'ico', '📢'), document.createTextNode('ต้อนรับเข้าสู่ไลฟ์! ขอให้สนุกกับการรับชม'));
+    pushComment(sys);
+    addComment(host, `ราคาพิเศษเฉพาะหน้าไลฟ์ ${price} บาท สอบถามได้ค่ะ 💥🥰`, '', { host: true });
+  } else {
+    setTimeout(() => S.running && addComment(host, `ยินดีต้อนรับค่ะ วันนี้ราคาพิเศษ ${price} บาท เฉพาะในไลฟ์ 🔥`, '', { host: true }), 2500);
+  }
+}
+
+function showToast(text) {
+  const tst = uiq('.js-toast');
+  tst.textContent = text;
+  tst.hidden = false;
+  tst.style.animation = 'none'; void tst.offsetWidth; tst.style.animation = '';
+  clearTimeout(S.toastT);
+  S.toastT = setTimeout(() => (tst.hidden = true), 3200);
 }
 
 function scheduleComment(delay) {
@@ -661,11 +775,7 @@ function spawnComment() {
     tough: d === 'hard' ? 1.8 * (1 - m * 0.4) : d === 'normal' ? 0.25 : 0,
   });
   const name = randomName();
-  if (cat === 'join') {
-    const c = el('div', 'cm sys', `${name.display} เข้าร่วมแล้ว`);
-    $('#comments').append(c);
-    return;
-  }
+  if (cat === 'join') { addJoin(name.display); return; }
   if (name.thai) { S.recentNames.add(name.thai); if (S.recentNames.size > 12) S.recentNames.delete(S.recentNames.values().next().value); }
   if (cat === 'question') {
     const used = new Set(S.pending.slice(-6).map((q) => q.text));
@@ -678,14 +788,17 @@ function spawnComment() {
   }
   const text = fillTemplate(pick(BANK[cat]));
   addComment(name.display, text, cat);
-  if (cat === 'hype' && /CF|ตะกร้า|สั่ง/.test(text)) { S.cart++; $('#cartCount').textContent = S.cart; }
+  if (cat === 'hype' && /CF|ตะกร้า|สั่ง/.test(text)) {
+    S.cart++;
+    showToast(settings.skin === 'tiktok' ? `🛍️ ${name.display} เพิ่งสั่งซื้อ` : `🛒 ${name.display} กำลังจะซื้อ`);
+  }
 }
 
 function heartsAndGifts() {
   const m = S.mood;
   const n = Math.round(m * m * 4 + (Math.random() < m ? 1 : 0));
   for (let i = 0; i < n; i++) setTimeout(spawnHeart, Math.random() * 900);
-  if (m > 0.6 && Math.random() < (m - 0.55) * 0.3) spawnGift();
+  if (settings.skin === 'tiktok' && m > 0.6 && Math.random() < (m - 0.55) * 0.3) spawnGift();
 }
 
 function spawnHeart() {
@@ -693,8 +806,10 @@ function spawnHeart() {
   const h = el('span', 'heart', pick(['❤️', '💖', '💗', '🧡', '💛']));
   h.style.setProperty('--dx', `${Math.round(Math.random() * 60 - 30)}px`);
   h.style.setProperty('--rot', `${Math.round(Math.random() * 40 - 20)}deg`);
-  $('#hearts').append(h);
+  uiq('.js-hearts').append(h);
   setTimeout(() => h.remove(), 2600);
+  S.likes += 1 + Math.floor(Math.random() * 6);
+  bind('likesK', fmtK(S.likes)); bind('likesTh', fmtTh(S.likes));
 }
 
 function spawnGift() {
@@ -704,8 +819,11 @@ function spawnGift() {
   const g = el('div', 'gift');
   const txt = el('div', 'g-txt');
   txt.append(el('b', null, name.display), el('span', null, `ส่ง${label}`));
-  g.append(el('span', 'g-av', Array.from(name.display)[0]), txt, el('span', 'g-ico', ico), el('span', 'g-x', `x${x}`));
-  const box = $('#gifts');
+  g.append(el('span', 'g-av', initialOf(name.display)), txt, el('span', 'g-ico', ico), el('span', 'g-x', `x${x}`));
+  S.gifters[name.display] = (S.gifters[name.display] || 0) + x;
+  const top = Object.entries(S.gifters).sort((a, b) => b[1] - a[1]).slice(0, 2);
+  uiq('.js-gifters').replaceChildren(...top.map(([n], i) => { const a = el('span', 'gav', initialOf(n)); a.append(el('i', null, String(i + 1))); return a; }));
+  const box = uiq('.js-gifts');
   box.append(g);
   while (box.children.length > 2) box.firstElementChild.remove();
   setTimeout(() => g.remove(), 3500);
@@ -1017,10 +1135,10 @@ function renderChart() {
 function initStudioControls() {
   $('#goBtn').addEventListener('click', go);
   $('#cancelBtn').addEventListener('click', () => { S.listening = false; stopMedia(); showScreen('home'); renderHome(); });
-  $('#endBtn').addEventListener('click', () => {
+  $$('.js-end').forEach((b) => b.addEventListener('click', () => {
     if (S.running) $('#endModal').hidden = false;
     else if (!$('#ready').hidden) $('#cancelBtn').click();
-  });
+  }));
   $('#endCancel').addEventListener('click', () => ($('#endModal').hidden = true));
   $('#endConfirm').addEventListener('click', endSession);
   $('#againBtn').addEventListener('click', openStudio);

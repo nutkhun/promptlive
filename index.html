@@ -45,10 +45,10 @@
   <section class="card">
     <h2>2. หน้าจอไลฟ์</h2>
     <div class="field">
-      <span class="lbl">สไตล์หน้าจอ</span>
+      <span class="lbl">ซ้อมบนหน้าจอแบบไหน</span>
       <div class="chips" data-key="skin">
-        <button type="button" class="chip" data-value="shortvideo">ไลฟ์วิดีโอสั้น</button>
-        <button type="button" class="chip" data-value="mall">ไลฟ์ช้อปปิ้ง</button>
+        <button type="button" class="chip" data-value="tiktok">📱 แบบ TikTok Live</button>
+        <button type="button" class="chip" data-value="shopee">🛒 แบบ Shopee Live</button>
       </div>
     </div>
     <div class="field" id="diffRow">
@@ -67,14 +67,27 @@
       <label for="host">ชื่อร้าน / ชื่อของคุณ</label>
       <input id="host" maxlength="40" autocomplete="off">
     </div>
-    <div class="grid2">
-      <div class="field">
+    <div class="grid3">
+      <div class="field f-product">
         <label for="product">ชื่อสินค้า</label>
-        <input id="product" maxlength="60" autocomplete="off">
+        <input id="product" maxlength="80" autocomplete="off">
       </div>
       <div class="field">
-        <label for="price">ราคา (บาท)</label>
+        <label for="price">ราคาในไลฟ์ (บาท)</label>
         <input id="price" inputmode="numeric" maxlength="8" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="orig">ราคาปกติ (บาท)</label>
+        <input id="orig" inputmode="numeric" maxlength="8" autocomplete="off">
+      </div>
+    </div>
+    <div class="field">
+      <span class="lbl">รูปสินค้า (ไม่บังคับ แสดงบนการ์ดสินค้าในไลฟ์)</span>
+      <div class="img-pick">
+        <div class="img-thumb" id="imgThumb">🛍️</div>
+        <label class="ghost small" for="productImg">เลือกรูป</label>
+        <input type="file" id="productImg" accept="image/*" hidden>
+        <button type="button" class="ghost small" id="imgClear" hidden>ลบรูป</button>
       </div>
     </div>
     <div class="field">
@@ -107,23 +120,85 @@
       <div class="shade-top" aria-hidden="true"></div>
       <div class="shade-bottom" aria-hidden="true"></div>
 
-      <div class="topbar">
-        <div class="host">
-          <div class="avatar" id="hostAvatar">ร</div>
-          <div class="host-meta"><b id="hostLabel">ร้านของฉัน</b><small id="hostSub">12.4K ผู้ติดตาม</small></div>
-          <span class="follow" id="followBtn">ติดตาม</span>
+      <!-- Short-video live layout (TikTok-style) -->
+      <div class="ui ui-tiktok" data-skin="tiktok">
+        <div class="tt-top">
+          <div class="tt-host">
+            <div class="av js-host-av"></div>
+            <div class="tt-hm"><b class="js-host"></b><small><span class="tt-hrt">♥</span> <span data-bind="likesK">0</span></small></div>
+            <span class="tt-follow">+ Follow</span>
+          </div>
+          <div class="tt-right">
+            <div class="tt-gifters js-gifters"></div>
+            <span class="tt-vc" data-bind="viewers">0</span>
+            <button type="button" class="tt-x js-end" aria-label="จบไลฟ์">✕</button>
+          </div>
         </div>
-        <div class="top-right">
-          <div class="viewers" id="viewersPill"><span aria-hidden="true">👁</span> <span id="viewerCount">0</span></div>
-          <button type="button" class="icon-btn" id="endBtn" aria-label="จบไลฟ์">✕</button>
+        <div class="tt-row2">
+          <span class="tt-pill">👆 Daily Ranking</span>
+          <span class="tt-pill status js-status"></span>
         </div>
+        <div class="gifts js-gifts"></div>
+        <div class="toast js-toast" hidden></div>
+        <div class="cmts js-comments"></div>
+        <div class="tt-card">
+          <div class="tt-img js-pimg"><span class="tt-no">1</span></div>
+          <div class="tt-info">
+            <div class="tt-title"><span class="tt-tag">FLASH</span><span class="js-product"></span></div>
+            <s class="tt-orig js-orig"></s>
+            <svg class="tt-curve" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><path class="ln" d="M0,6 C35,6 60,14 86,34"/><path class="dash" d="M86,0 V40"/><circle cx="86" cy="34" r="2.6"/></svg>
+            <div class="tt-meta"><span class="tt-viewed js-viewed"><span class="mini-av"></span><span class="mini-av b"></span><span data-bind="viewed">0</span> viewed</span><span class="tt-off js-off"></span></div>
+            <div class="tt-price">฿<b class="js-price-int"></b><small>.00</small></div>
+          </div>
+          <span class="tt-buy">Buy</span>
+          <span class="tt-close" aria-hidden="true">✕</span>
+        </div>
+        <div class="tt-bottom">
+          <span class="tt-bag">🛍️<i>99+</i></span>
+          <span class="tt-type">Type...</span>
+          <span class="tt-ic">😊</span><span class="tt-ic">👥</span><span class="tt-ic">🌹</span><span class="tt-ic">🎁</span>
+          <span class="tt-ic tt-share">➦<i data-bind="shares">0</i></span>
+        </div>
+        <div class="hearts js-hearts" aria-hidden="true"></div>
       </div>
 
-      <div class="status-row">
-        <span class="live-badge">LIVE</span>
-        <span class="timer" id="timer">00:00</span>
-        <span class="mode-tag" id="modeTag">ซ้อม</span>
-        <span class="rec" id="recDot" hidden>● REC</span>
+      <!-- Shopping live layout (Shopee-style) -->
+      <div class="ui ui-shopee" data-skin="shopee">
+        <div class="sp-tabs">
+          <button type="button" class="sp-back js-end" aria-label="จบไลฟ์">←</button>
+          <span class="sp-search" aria-hidden="true"></span>
+          <span class="sp-tab">ทั้งหมด</span><span class="sp-tab on">สำหรับคุณ</span>
+          <span class="sp-status status js-status"></span>
+        </div>
+        <div class="sp-hostrow">
+          <div class="sp-host">
+            <div class="av js-host-av"></div>
+            <div class="sp-hm"><b><span class="js-host"></span><span class="sp-verified">✓</span></b><small>ผู้ชม <span data-bind="viewers">0</span> คน</small></div>
+            <span class="sp-follow">+ ติดตาม</span>
+          </div>
+          <div class="sp-code"><small>โค้ด<br>ส่วนลด</small><b>30%</b></div>
+        </div>
+        <div class="sp-pcard">
+          <div class="sp-img js-pimg"><span class="sp-no">1</span></div>
+          <div class="sp-pp">฿<span class="js-price"></span></div>
+          <span class="sp-buy">ซื้อ</span>
+        </div>
+        <div class="sp-reward">
+          <div class="sp-rw-h">รางวัลดูไลฟ์</div>
+          <div class="sp-task"><small>กดเพื่อรับ</small><b>🪙 0.10 Coins</b></div>
+          <div class="sp-task"><small>ดู 45 วิ เพื่อรับ</small><b>🎁 รางวัลใหญ่</b></div>
+        </div>
+        <div class="toast js-toast" hidden></div>
+        <div class="cmts js-comments"></div>
+        <div class="sp-quick"><span>สวัสดีจ้า 😃</span><span>อันนี้น่ารัก 😍</span><span>อันนี้ราคาเท่าไหร่</span></div>
+        <div class="sp-bottom">
+          <span class="sp-bag">🛍️<i>55</i></span>
+          <span class="sp-type">พิมพ์ข้อความของคุณ</span>
+          <span class="sp-ic">•••</span>
+          <span class="sp-ic"><i data-bind="shares">0</i>➦</span>
+          <span class="sp-ic"><i data-bind="likesTh">0</i>♥</span>
+        </div>
+        <div class="hearts js-hearts" aria-hidden="true"></div>
       </div>
 
       <div class="prompter" id="prompter">
@@ -137,28 +212,7 @@
         </div>
       </div>
       <button type="button" class="tp-show" id="tpShow" hidden>📜 โน้ต</button>
-
       <div class="coach" id="coach" hidden role="status"><span aria-hidden="true">🎧</span><span id="coachText"></span></div>
-
-      <div class="gifts" id="gifts"></div>
-      <div class="comments" id="comments"></div>
-
-      <div class="product" id="productCard">
-        <div class="p-img" aria-hidden="true">🛍️</div>
-        <div class="p-meta">
-          <b id="pName">สินค้า</b>
-          <span class="p-row"><span class="p-price" id="pPrice">฿0</span><span class="voucher">โค้ดลด ฿50</span></span>
-        </div>
-        <span class="p-buy">ซื้อเลย</span>
-      </div>
-
-      <div class="bottombar">
-        <div class="say">พูดอะไรสักหน่อย...</div>
-        <span class="bb-ico" aria-hidden="true">🛒<i id="cartCount">0</i></span>
-        <span class="bb-ico" aria-hidden="true">🎁</span>
-        <span class="bb-ico" aria-hidden="true">❤️</span>
-      </div>
-      <div class="hearts" id="hearts" aria-hidden="true"></div>
 
       <div class="ready" id="ready">
         <p id="readyMsg">กำลังเปิดกล้อง...</p>

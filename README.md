@@ -7,7 +7,7 @@ Prototype for **promptlive.getworkdone.space**.
 
 | Feature | Rehearsal | Pre-record Live |
 |---|---|---|
-| Live-commerce screen (short-video style or shopping-mall style) | ✅ | ✅ |
+| Live screen: TikTok-Live style or Shopee-Live style (layouts only, no logos) | ✅ | ✅ |
 | Length | 15 / 20 / 25 / 30 min (+ 2-min demo) | up to 60 min (`CONFIG.liveMaxMinutes`) |
 | Simulated comments, viewers, hearts, gifts that react to your energy | ✅ | — |
 | Audience difficulty: friendly / normal / tough | ✅ | — |
@@ -39,7 +39,7 @@ Then open http://localhost:8000
 
 ## Deploy (Cloudflare Pages)
 
-Static site, no build step.
+Static site, no build step. Runs on the Cloudflare Pages free plan.
 
 1. Cloudflare dashboard → **Workers & Pages** → **Create** → **Pages** → **Connect to Git** → choose this repo.
 2. Framework preset: **None**. Build command: *(empty)*. Build output directory: `/`.
