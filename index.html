@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PromptLive</title>
+<meta name="description" content="ซ้อมไลฟ์ขายของและการพูดหน้ากล้อง พร้อมคอมเมนต์จำลอง โค้ช และคะแนนทุกครั้ง">
+<meta name="theme-color" content="#130f1a">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23ff2e63'/%3E%3Ccircle cx='32' cy='32' r='11' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600&family=Prompt:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ============ HOME / SETUP ============ -->
+<main id="home" class="screen home">
+  <header class="brand">
+    <div class="logo"><span class="logo-dot" aria-hidden="true"></span>PromptLive</div>
+    <p class="tag">ซ้อมไลฟ์ให้ปัง ก่อนออกไลฟ์จริง</p>
+  </header>
+
+  <section class="card">
+    <h2>1. เลือกโหมด</h2>
+    <div class="modes" role="radiogroup" aria-label="โหมด">
+      <button type="button" class="mode" data-mode="rehearsal" role="radio" id="modeRehearsal">
+        <span class="mode-ico" aria-hidden="true">🎯</span>
+        <b>โหมดซ้อม</b>
+        <small>มีคอมเมนต์จำลอง ผู้ชมตอบสนองตามพลังของคุณ มีโค้ชบอกระหว่างไลฟ์</small>
+      </button>
+      <button type="button" class="mode" data-mode="live" role="radio" id="modeLive">
+        <span class="mode-ico" aria-hidden="true">🔴</span>
+        <b>ไลฟ์จริง (อัดล่วงหน้า)</b>
+        <small>หน้าจอเหมือนไลฟ์จริง ไม่มีคอมเมนต์ ไม่มีโค้ช อัดได้สูงสุด <span class="js-livemax">60</span> นาที</small>
+      </button>
+    </div>
+    <div id="durationRow" class="field">
+      <span class="lbl">ระยะเวลาซ้อม</span>
+      <div class="chips" id="durChips" data-key="minutes"></div>
+    </div>
+    <p id="liveNote" class="note" hidden>กดเริ่มแล้วอัดทันที สูงสุด <b class="js-livemax">60</b> นาที กด “จบไลฟ์” ได้ทุกเมื่อ จบแล้วได้คะแนนและวิดีโอไว้โพสต์</p>
+  </section>
+
+  <section class="card">
+    <h2>2. หน้าจอไลฟ์</h2>
+    <div class="field">
+      <span class="lbl">สไตล์หน้าจอ</span>
+      <div class="chips" data-key="skin">
+        <button type="button" class="chip" data-value="shortvideo">ไลฟ์วิดีโอสั้น</button>
+        <button type="button" class="chip" data-value="mall">ไลฟ์ช้อปปิ้ง</button>
+      </div>
+    </div>
+    <div class="field" id="diffRow">
+      <span class="lbl">ผู้ชม</span>
+      <div class="chips" data-key="difficulty">
+        <button type="button" class="chip" data-value="easy">😊 ใจดี</button>
+        <button type="button" class="chip" data-value="normal">🙂 ปกติ</button>
+        <button type="button" class="chip" data-value="hard">😈 โหด (ต่อราคา/แซว)</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>3. ร้าน สินค้า และสคริปต์</h2>
+    <div class="field">
+      <label for="host">ชื่อร้าน / ชื่อของคุณ</label>
+      <input id="host" maxlength="40" autocomplete="off">
+    </div>
+    <div class="grid2">
+      <div class="field">
+        <label for="product">ชื่อสินค้า</label>
+        <input id="product" maxlength="60" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="price">ราคา (บาท)</label>
+        <input id="price" inputmode="numeric" maxlength="8" autocomplete="off">
+      </div>
+    </div>
+    <div class="field">
+      <label for="script">สคริปต์ / โน้ต (ขึ้นบนเทเลพรอมเตอร์)</label>
+      <textarea id="script"></textarea>
+    </div>
+    <label class="toggle"><input type="checkbox" id="prompter"> แสดงเทเลพรอมเตอร์</label>
+    <label class="toggle"><input type="checkbox" id="record"> บันทึกวิดีโอ (ไม่มีกรอบไลฟ์ ดาวน์โหลดไปโพสต์ได้)</label>
+  </section>
+
+  <button type="button" id="startBtn" class="cta big">เปิดกล้องและเตรียมไลฟ์</button>
+
+  <section class="card" id="historyCard" hidden>
+    <h2>คะแนนล่าสุดของคุณ</h2>
+    <div id="historySpark" class="spark"></div>
+    <ol id="historyList" class="history"></ol>
+  </section>
+
+  <footer class="foot">
+    ต้นแบบ (Prototype) · กล้อง เสียง และวิดีโอประมวลผลในเครื่องของคุณเท่านั้น ไม่มีการอัปโหลด ·
+    ใช้ได้ดีที่สุดบน Chrome
+  </footer>
+</main>
+
+<!-- ============ STUDIO (LIVE SCREEN) ============ -->
+<section id="studio" class="screen studio" hidden>
+  <div class="stage">
+    <div class="frame" id="frame">
+      <video id="cam" playsinline muted autoplay></video>
+      <div class="shade-top" aria-hidden="true"></div>
+      <div class="shade-bottom" aria-hidden="true"></div>
+
+      <div class="topbar">
+        <div class="host">
+          <div class="avatar" id="hostAvatar">ร</div>
+          <div class="host-meta"><b id="hostLabel">ร้านของฉัน</b><small id="hostSub">12.4K ผู้ติดตาม</small></div>
+          <span class="follow" id="followBtn">ติดตาม</span>
+        </div>
+        <div class="top-right">
+          <div class="viewers" id="viewersPill"><span aria-hidden="true">👁</span> <span id="viewerCount">0</span></div>
+          <button type="button" class="icon-btn" id="endBtn" aria-label="จบไลฟ์">✕</button>
+        </div>
+      </div>
+
+      <div class="status-row">
+        <span class="live-badge">LIVE</span>
+        <span class="timer" id="timer">00:00</span>
+        <span class="mode-tag" id="modeTag">ซ้อม</span>
+        <span class="rec" id="recDot" hidden>● REC</span>
+      </div>
+
+      <div class="prompter" id="prompter">
+        <div class="prompter-view" id="prompterView"><div class="prompter-text" id="prompterText"></div></div>
+        <div class="prompter-ctl">
+          <button type="button" id="tpPlay" aria-label="หยุด/เล่นเทเลพรอมเตอร์">⏸</button>
+          <button type="button" id="tpSlower" aria-label="ช้าลง">−</button>
+          <span id="tpSpeed">1x</span>
+          <button type="button" id="tpFaster" aria-label="เร็วขึ้น">+</button>
+          <button type="button" id="tpHide">ซ่อน</button>
+        </div>
+      </div>
+      <button type="button" class="tp-show" id="tpShow" hidden>📜 โน้ต</button>
+
+      <div class="coach" id="coach" hidden role="status"><span aria-hidden="true">🎧</span><span id="coachText"></span></div>
+
+      <div class="gifts" id="gifts"></div>
+      <div class="comments" id="comments"></div>
+
+      <div class="product" id="productCard">
+        <div class="p-img" aria-hidden="true">🛍️</div>
+        <div class="p-meta">
+          <b id="pName">สินค้า</b>
+          <span class="p-row"><span class="p-price" id="pPrice">฿0</span><span class="voucher">โค้ดลด ฿50</span></span>
+        </div>
+        <span class="p-buy">ซื้อเลย</span>
+      </div>
+
+      <div class="bottombar">
+        <div class="say">พูดอะไรสักหน่อย...</div>
+        <span class="bb-ico" aria-hidden="true">🛒<i id="cartCount">0</i></span>
+        <span class="bb-ico" aria-hidden="true">🎁</span>
+        <span class="bb-ico" aria-hidden="true">❤️</span>
+      </div>
+      <div class="hearts" id="hearts" aria-hidden="true"></div>
+
+      <div class="ready" id="ready">
+        <p id="readyMsg">กำลังเปิดกล้อง...</p>
+        <button type="button" id="goBtn" class="cta big" disabled>เริ่มไลฟ์</button>
+        <button type="button" id="cancelBtn" class="ghost">ยกเลิก</button>
+      </div>
+      <div class="countdown" id="countdown" hidden></div>
+      <div class="modal" id="endModal" hidden>
+        <div class="modal-box" role="dialog" aria-labelledby="endTitle">
+          <b id="endTitle">จบการไลฟ์ตอนนี้?</b>
+          <p>ระบบจะสรุปคะแนนและเตรียมวิดีโอให้ดาวน์โหลด</p>
+          <div class="modal-actions">
+            <button type="button" id="endCancel" class="ghost">ไลฟ์ต่อ</button>
+            <button type="button" id="endConfirm" class="cta">จบไลฟ์</button>
+          </div>
+        </div>
+      </div>
+      <div class="processing" id="processing" hidden><span class="spinner" aria-hidden="true"></span>กำลังสรุปผล...</div>
+    </div>
+
+    <aside class="side">
+      <div>
+        <h3>สถานะการวัดผล</h3>
+        <ul class="sensors" id="sensors">
+          <li data-k="cam" data-state="wait">กล้อง</li>
+          <li data-k="mic" data-state="wait">ไมโครโฟน</li>
+          <li data-k="face" data-state="wait">วิเคราะห์ใบหน้า / สายตา</li>
+          <li data-k="speech" data-state="wait">ถอดเสียงภาษาไทย</li>
+          <li data-k="rec" data-state="wait">บันทึกวิดีโอ</li>
+        </ul>
+      </div>
+      <div class="side-mood">
+        <h3>อารมณ์ผู้ชม</h3>
+        <div class="meter"><i id="moodFill"></i></div>
+        <p class="note">ผู้ชมจะคึกขึ้นเมื่อคุณพูดต่อเนื่อง มีพลัง มองกล้อง และตอบคอมเมนต์</p>
+      </div>
+      <div>
+        <h3>ระบบได้ยินว่า</h3>
+        <div class="transcript" id="liveTranscript"><span class="muted">ยังไม่มีข้อความ</span></div>
+      </div>
+      <div>
+        <h3>สถิติสด</h3>
+        <dl class="livestats" id="liveStats"></dl>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<!-- ============ RESULT ============ -->
+<section id="result" class="screen result" hidden>
+  <header class="res-head">
+    <div class="logo small"><span class="logo-dot" aria-hidden="true"></span>PromptLive</div>
+    <span id="resMeta" class="muted"></span>
+  </header>
+
+  <div class="res-top card">
+    <div class="ring-wrap">
+      <svg viewBox="0 0 120 120" class="ring" aria-hidden="true">
+        <circle class="ring-bg" cx="60" cy="60" r="52"></circle>
+        <circle class="ring-fg" id="ringFg" cx="60" cy="60" r="52"></circle>
+      </svg>
+      <div class="ring-num"><b id="overall">0</b><small>/100</small></div>
+    </div>
+    <div class="res-summary">
+      <div class="grade" id="grade">-</div>
+      <p id="headline" class="headline"></p>
+      <p id="deltaText" class="muted"></p>
+    </div>
+  </div>
+
+  <section class="card">
+    <h2>คะแนนแต่ละด้าน</h2>
+    <ul class="crit" id="critList"></ul>
+  </section>
+
+  <section class="card">
+    <h2>3 เรื่องที่ควรแก้ก่อน</h2>
+    <ol class="fixes" id="fixList"></ol>
+  </section>
+
+  <section class="card">
+    <h2>พลังเสียงตลอดไลฟ์</h2>
+    <div id="chart" class="chart"></div>
+    <p class="legend"><span class="lg e"></span>พลังเสียง <span class="lg m"></span>อารมณ์ผู้ชม <span class="lg s"></span>ช่วงเงียบเกิน 4 วินาที</p>
+  </section>
+
+  <section class="card" id="videoCard">
+    <h2>วิดีโอของคุณ</h2>
+    <p class="note">ไม่มีกรอบไลฟ์ คอมเมนต์ หรือโน้ต พร้อมโพสต์ลงโซเชียล (แนวตั้ง 9:16)</p>
+    <video id="playback" controls playsinline></video>
+    <a id="downloadBtn" class="cta" href="#">ดาวน์โหลดวิดีโอ</a>
+    <p class="note" id="formatNote"></p>
+  </section>
+
+  <section class="card">
+    <h2>ข้อความที่ระบบได้ยิน</h2>
+    <div class="transcript" id="finalTranscript"></div>
+  </section>
+
+  <div class="row">
+    <button type="button" id="againBtn" class="cta">ซ้อมอีกครั้ง</button>
+    <button type="button" id="homeBtn" class="ghost">กลับหน้าแรก</button>
+  </div>
+  <p class="foot">ต้นแบบ: คะแนนคำนวณจากเสียง ใบหน้า และคำพูดที่ถอดได้ในเครื่อง เวอร์ชันเต็มจะให้ AI วิเคราะห์ละเอียดและเขียนคำแนะนำเฉพาะตัวคุณ</p>
+</section>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
