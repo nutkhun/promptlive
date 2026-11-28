@@ -2,6 +2,9 @@
   // Static site served from Cloudflare Workers static assets (free plan).
   "name": "promptlive",
   "compatibility_date": "2025-09-01",
+  "routes": [
+    { "pattern": "promptlive.getworkdone.space", "custom_domain": true }
+  ],
   "assets": {
     "directory": "./public",
     "not_found_handling": "single-page-application"
