@@ -32,24 +32,24 @@ Google login, subscriptions and trial (Stripe), Claude-written comments and feed
 Camera access needs `https://` or `localhost`:
 
 ```bash
-python3 -m http.server 8000
+cd public && python3 -m http.server 8000
 ```
 
 Then open http://localhost:8000
 
-## Deploy (Cloudflare Pages)
+## Deploy (Cloudflare Workers, free plan)
 
-Static site, no build step. Runs on the Cloudflare Pages free plan.
+Static site, no build step. `wrangler.jsonc` serves the `public/` folder.
 
-1. Cloudflare dashboard → **Workers & Pages** → **Create** → **Pages** → **Connect to Git** → choose this repo.
-2. Framework preset: **None**. Build command: *(empty)*. Build output directory: `/`.
-3. After the first deploy: project → **Custom domains** → add `promptlive.getworkdone.space`.
-   If `getworkdone.space` is on Cloudflare DNS, the CNAME is created automatically.
+1. Cloudflare dashboard → **Workers & Pages** → **Create** → **Import a repository** → choose `nutkhun/promptlive`.
+2. Build command: *(empty)*. Deploy command: `npx wrangler deploy`.
+3. After the first deploy: Worker → **Settings** → **Domains & Routes** → **Add** → **Custom domain** → `promptlive.getworkdone.space`.
 
-Every push to `main` redeploys. `_headers` allows camera and microphone for this site only.
+Every push to `main` redeploys. `public/_headers` allows camera and microphone for this site only.
 
 ## Files
 
-- `index.html`: screens (setup, live studio, results)
-- `styles.css`: styles
-- `app.js`: camera, recording, audience simulation, coach, scoring. Tunables are in `CONFIG` at the top.
+- `public/index.html`: screens (setup, live studio, results)
+- `public/styles.css`: styles
+- `public/app.js`: camera, recording, audience simulation, coach, scoring. Tunables are in `CONFIG` at the top.
+- `wrangler.jsonc`: Cloudflare config
