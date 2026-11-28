@@ -1787,6 +1787,79 @@ function initStudioControls() {
   window.addEventListener('beforeunload', (e) => { if (S.running) { e.preventDefault(); e.returnValue = ''; } });
 }
 
+/* ---------------- install to home screen (PWA) ---------------- */
+// Shown on phones every time the setup screen opens, until the app is installed.
+// When Google sign-in is added, call showInstallCard() right after the first sign-in.
+let installPrompt = null;
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const ua = navigator.userAgent;
+const isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isInApp = /FBAN|FBAV|Instagram|Line\/|LIFF|TikTok|musical_ly/i.test(ua);
+const isPhone = () => /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || matchMedia('(pointer: coarse)').matches;
+
+function setSteps(items) {
+  const ol = $('#installSteps');
+  ol.replaceChildren(...items.map((html) => { const li = el('li'); li.append(...html); return li; }));
+  ol.hidden = !items.length;
+}
+
+function renderInstallCard() {
+  const btn = $('#installBtn');
+  $('#installCopy').hidden = true;
+  if (isInApp) {
+    setSteps([[document.createTextNode('แตะเมนู ⋯ มุมขวาบน')], [document.createTextNode('เลือก '), el('b', null, 'เปิดในเบราว์เซอร์'), document.createTextNode(' (Chrome หรือ Safari)')], [document.createTextNode('กลับมาที่หน้านี้แล้วกดติดตั้ง')]]);
+    btn.hidden = true;
+    $('#installCopy').hidden = false;
+  } else if (installPrompt) {
+    setSteps([]);
+    btn.hidden = false;
+    btn.textContent = 'ติดตั้งเลย';
+  } else if (isIOS) {
+    setSteps([[document.createTextNode('แตะปุ่ม '), el('b', null, 'แชร์ ⬆︎'), document.createTextNode(' ที่แถบด้านล่างของ Safari')], [document.createTextNode('เลื่อนลงแล้วเลือก '), el('b', null, 'เพิ่มไปยังหน้าจอโฮม')], [document.createTextNode('แตะ '), el('b', null, 'เพิ่ม'), document.createTextNode(' มุมขวาบน')]]);
+    btn.hidden = true;
+  } else {
+    setSteps([[document.createTextNode('แตะเมนู ⋮ มุมขวาบนของ Chrome')], [document.createTextNode('เลือก '), el('b', null, 'ติดตั้งแอป'), document.createTextNode(' หรือ '), el('b', null, 'เพิ่มลงในหน้าจอหลัก')]]);
+    btn.hidden = true;
+  }
+}
+
+function showInstallCard() {
+  if (isStandalone() || store.get('pl.installed', false) || !isPhone() || $('#home').hidden) return;
+  renderInstallCard();
+  $('#installCard').hidden = false;
+}
+
+function initInstall() {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch((e) => console.warn('service worker', e));
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    installPrompt = e;
+    if (!$('#installCard').hidden) renderInstallCard();
+  });
+  window.addEventListener('appinstalled', () => {
+    store.set('pl.installed', true);
+    installPrompt = null;
+    $('#installCard').hidden = true;
+    toastHome('ติดตั้งแล้ว! เปิด PromptLive จากหน้าจอโฮมได้เลย');
+  });
+  if (isStandalone()) store.set('pl.installed', true);
+  $('#installBtn').addEventListener('click', async () => {
+    if (!installPrompt) return;
+    installPrompt.prompt();
+    const { outcome } = await installPrompt.userChoice.catch(() => ({ outcome: 'dismissed' }));
+    installPrompt = null;
+    if (outcome === 'accepted') { store.set('pl.installed', true); $('#installCard').hidden = true; }
+    else renderInstallCard();
+  });
+  $('#installCopy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(location.origin); toastHome('คัดลอกลิงก์แล้ว วางในเบราว์เซอร์ได้เลย'); }
+    catch { toastHome(location.origin); }
+  });
+  $('#installLater').addEventListener('click', () => ($('#installCard').hidden = true)); // asks again next visit
+  setTimeout(showInstallCard, 1200);
+}
+
 initHome();
 initPrompterControls();
 initStudioControls();
+initInstall();

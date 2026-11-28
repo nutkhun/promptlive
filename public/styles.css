@@ -413,6 +413,18 @@ textarea { min-height: 200px; line-height: 1.65; resize: vertical; }
 .violations .v-text { color: var(--muted); font-size: .88rem; }
 .violations .v-fix { font-size: .88rem; }
 
+/* ---------- install card ---------- */
+.install { position: fixed; inset: 0; z-index: 60; background: rgba(8,6,12,.72); display: flex; align-items: flex-end; justify-content: center; padding: 16px max(16px, env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); animation: fadein .25s ease-out; }
+.install-box { width: 100%; max-width: 440px; background: var(--panel); border: 1px solid var(--line); border-radius: 24px; padding: 24px 20px 18px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; box-shadow: 0 -10px 40px rgba(0,0,0,.5); animation: slideup .35s ease-out; }
+.install-box img { border-radius: 18px; }
+.install-box b { font-family: var(--display); font-size: 1.35rem; }
+.install-box p { margin: 0; color: var(--muted); line-height: 1.55; }
+.install-box .cta, .install-box .ghost { width: 100%; }
+.install-steps { text-align: left; margin: 0; padding: 12px 14px 12px 34px; background: var(--panel2); border-radius: 14px; width: 100%; display: flex; flex-direction: column; gap: 8px; line-height: 1.5; }
+.install-steps b { font-family: inherit; font-size: inherit; color: var(--text); }
+@keyframes fadein { from { opacity: 0; } }
+@keyframes slideup { from { transform: translateY(40px); opacity: 0; } }
+
 /* ---------- phones: everything larger ---------- */
 @media (max-width: 640px) {
   html, body { font-size: 18px; }

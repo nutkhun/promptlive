@@ -11,6 +11,12 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600&family=Prompt:wght@500;600;700&display=swap">
 <link rel="stylesheet" href="styles.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="PromptLive">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 </head>
 <body>
 
@@ -371,6 +377,19 @@
   </div>
   <p class="foot">ต้นแบบ: คะแนนคำนวณจากเสียง ใบหน้า และคำพูดที่ถอดได้ในเครื่อง เวอร์ชันเต็มจะให้ AI วิเคราะห์ละเอียดและเขียนคำแนะนำเฉพาะตัวคุณ</p>
 </section>
+
+<!-- ============ INSTALL CARD ============ -->
+<div class="install" id="installCard" hidden role="dialog" aria-modal="true" aria-labelledby="installTitle">
+  <div class="install-box">
+    <img src="/icons/icon-192.png" alt="" width="72" height="72">
+    <b id="installTitle">ติดตั้ง PromptLive ลงมือถือ</b>
+    <p>เปิดเต็มจอเหมือนแอป ไม่มีแถบเบราว์เซอร์บัง กล้องเห็นหน้าเต็มจอ และเข้าซ้อมได้ทันทีจากหน้าจอโฮม</p>
+    <ol class="install-steps" id="installSteps" hidden></ol>
+    <button type="button" class="cta big" id="installBtn">ติดตั้งเลย</button>
+    <button type="button" class="ghost" id="installCopy" hidden>คัดลอกลิงก์</button>
+    <button type="button" class="ghost" id="installLater">ไว้ทีหลัง</button>
+  </div>
+</div>
 
 <script type="module" src="app.js"></script>
 </body>
