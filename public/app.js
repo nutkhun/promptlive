@@ -2,6 +2,13 @@
 // browser. When the server has an AI key, an AI "director" writes audience comments that react to
 // what the host says, coaching hints and the final report; otherwise an offline engine takes over.
 import { CATEGORIES, GENERIC_QUESTIONS, CHAT, NAMES, HANDLES, MOVES, FILLERS, RULES, RIVAL_PLATFORMS } from './data.js';
+import { CATALOG, TECHNIQUES } from './catalog.js';
+
+let PHOTO_CREDITS = {};
+const CATALOG_BY_SID = Object.fromEntries(Object.values(CATALOG).flat().map((x) => [x.sid, x]));
+const infoOf = (p) => (p && p.sid ? CATALOG_BY_SID[p.sid] : null);
+// catalog photos are used only once they exist (listed in products/credits.json)
+const imgOf = (p) => (p && (p.img || (p.sid && PHOTO_CREDITS[p.sid] ? p.image : ''))) || '';
 
 const CONFIG = {
   rehearsalMinutes: [15, 20, 25, 30],
@@ -103,7 +110,7 @@ delete settings.product; delete settings.price; delete settings.orig; delete set
 const category = () => CATEGORIES.find((c) => c.id === settings.category) || CATEGORIES[0];
 // Sample products shipped by earlier versions count as samples too, so they never linger in another category.
 const LEGACY_SAMPLES = ['เซรั่มวิตามินซี เข้มข้น 30ml'];
-const isSampleOf = (p, catId) => !p.img && (LEGACY_SAMPLES.includes(p.name) || CATEGORIES.some((c) => c.id !== catId && c.products.some((x) => x.name === p.name)));
+const isSampleOf = (p, catId) => (p.sid ? !p.sid.startsWith(`${catId}-`) : !p.img && (LEGACY_SAMPLES.includes(p.name) || CATEGORIES.some((c) => c.products.some((x) => x.name === p.name))));
 function normalizeBasket() {
   const own = settings.products.filter((p) => p.name.trim() && !isSampleOf(p, settings.category));
   const removed = settings.products.length - own.length;
@@ -116,9 +123,9 @@ if ((settings.v || 0) < 3) {
   settings.v = 3;
 }
 normalizeBasket();
+function fromCatalog(x) { return { sid: x.sid, name: x.name, price: x.price, orig: x.orig, img: '', image: x.image }; }
 function sampleProducts(catId) {
-  const cat = CATEGORIES.find((c) => c.id === catId) || CATEGORIES[0];
-  return cat.products.map((p) => ({ name: p.name, price: p.price, orig: p.orig, img: '' }));
+  return (CATALOG[catId] || CATALOG.skincare).map(fromCatalog);
 }
 function saveSettings() {
   if (!store.set('pl.settings', settings)) toastHome('เก็บรูปไม่พอที่ในเบราว์เซอร์ ลองลดจำนวนรูปสินค้า');
@@ -189,6 +196,7 @@ function initHome() {
     if (changed) {
       // sample products from other categories are swapped out; the user's own products stay
       const removed = normalizeBasket();
+      if (!settings.products.some((p) => p.sid)) settings.products = [...sampleProducts(settings.category), ...settings.products].slice(0, CONFIG.maxProducts);
       activeItem = 0;
       renderBasket();
       if (removed) toastHome(`เปลี่ยนสินค้าตัวอย่างเป็นหมวด${category().name}แล้ว`);
@@ -217,8 +225,10 @@ function initHome() {
   $('#startBtn').addEventListener('click', () => {
     const ok = settings.products.filter((p) => p.name.trim());
     if (!ok.length) { toastHome('ใส่ชื่อสินค้าอย่างน้อย 1 ชิ้นก่อนเริ่ม'); return; }
-    openStudio();
+    openBrief();
   });
+  $('#briefGo').addEventListener('click', openStudio);
+  $('#briefBack').addEventListener('click', () => { showScreen('home'); renderHome(); });
   checkAi();
   renderHome();
 }
@@ -267,7 +277,34 @@ function initBasket() {
   });
 }
 
+function renderCatalogPicker() {
+  const box = $('#catalogPicker');
+  const inBasket = new Set(settings.products.map((p) => p.sid).filter(Boolean));
+  box.replaceChildren(...(CATALOG[settings.category] || []).map((x) => {
+    const b = el('button', `cprod${inBasket.has(x.sid) ? ' is-on' : ''}`);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', String(inBasket.has(x.sid)));
+    let pic;
+    if (PHOTO_CREDITS[x.sid]) { pic = el('img'); pic.src = x.image; pic.alt = ''; pic.loading = 'lazy'; }
+    else pic = el('span', 'cp-emoji', category().emoji);
+    b.append(pic, el('b', null, x.name), el('span', 'cp-price', `฿${money(x.price)}`));
+    b.addEventListener('click', () => {
+      const i = settings.products.findIndex((p) => p.sid === x.sid);
+      if (i >= 0) { if (settings.products.length <= 1) { toastHome('ต้องมีสินค้าอย่างน้อย 1 ชิ้น'); return; } settings.products.splice(i, 1); }
+      else {
+        if (settings.products.length >= CONFIG.maxProducts) { toastHome(`ใส่ได้สูงสุด ${CONFIG.maxProducts} ชิ้น`); return; }
+        settings.products = settings.products.filter((p) => p.name.trim());
+        settings.products.push(fromCatalog(x));
+      }
+      activeItem = 0;
+      saveSettings(); renderBasket();
+    });
+    return b;
+  }));
+}
+
 function renderBasket() {
+  renderCatalogPicker();
   const box = $('#basket');
   box.replaceChildren();
   settings.products.forEach((p, i) => {
@@ -276,8 +313,8 @@ function renderBasket() {
     const img = el('button', 'pimg');
     img.type = 'button';
     img.title = 'เลือกรูปสินค้า';
-    img.style.backgroundImage = p.img ? `url("${p.img}")` : '';
-    if (!p.img) img.append(document.createTextNode('🛍️'));
+    img.style.backgroundImage = imgOf(p) ? `url("${imgOf(p)}")` : '';
+    if (!imgOf(p)) img.append(document.createTextNode('🛍️'));
     img.append(el('span', 'pno', String(i + 1)));
     const fields = el('div', 'pfields');
     const name = el('input', 'pname');
@@ -410,9 +447,81 @@ function renderHistory() {
   $('#historySpark').innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-label="แนวโน้มคะแนน"><polyline points="${xy.map((p) => p.map((n) => n.toFixed(1)).join(',')).join(' ')}"/><circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="3.5"/></svg>`;
 }
 
+/* ---------------- briefing before the live ---------------- */
+let nextMission = null;
+const DIFF_LABEL = { easy: 'ง่าย', normal: 'ปกติ', hard: 'ยาก' };
+function planRows() {
+  const list = products();
+  const mins = rehearsal() ? settings.minutes : 15;
+  const rows = [['0:00–0:25', 'เปิดไลฟ์: ประโยคดึงคน + ทักทายคนที่เข้ามา']];
+  const steps = [['1 นาที', 'เล่าปัญหาลูกค้า แล้วบอกจุดเด่นที่แก้ปัญหานั้น'], ['1 นาที', 'โชว์สินค้าให้เห็นจริง (สาธิต ซูมใกล้)'], ['50 วิ', 'สร้างความเชื่อ: ยอดขาย รีวิว ประสบการณ์'],
+    ['1 นาที', 'บอกราคา: ราคาปกติ → ของแถม → ราคาไลฟ์'], ['40 วิ', 'เร่ง + ชวนกดตะกร้า บอกเบอร์สินค้า'], ['35 วิ', 'ตอบคอมเมนต์ที่ค้าง แล้วไปสินค้าถัดไป']];
+  rows.push(['ทุก 5 นาที', `วนรอบขายสินค้าทีละชิ้น: ${steps.map(([d, x]) => `${x} (${d})`).join(' → ')}`]);
+  const cycles = Math.max(1, Math.floor((mins * 60 - 85) / 300));
+  for (let i = 0; i < Math.min(cycles, 6); i++) {
+    const p = list[i % list.length];
+    rows.push([`${i * 5}:25–${i * 5 + 5}:25`, `ขาย “${p.name}” ราคาไลฟ์ ฿${money(num(p.price))}`]);
+  }
+  rows.push(['นาทีสุดท้าย', 'สรุปโปรทั้งหมด นับถอยหลัง ปิดการขาย ขอบคุณผู้ชม']);
+  return rows;
+}
+
+function productBrief(p, i) {
+  const info = infoOf(p);
+  const card = el('article', 'pbrief');
+  const pic = imgOf(p);
+  if (pic) { const im = el('img'); im.src = pic; im.alt = p.name; im.onerror = () => im.remove(); card.append(im); }
+  else card.append(el('div', 'p-img', category().emoji));
+  const body = el('div', 'pb-body');
+  body.append(el('h3', null, `${i + 1}. ${p.name}`));
+  const pr = el('div', 'pb-price', `฿${money(num(p.price))}`);
+  if (num(p.orig) > num(p.price)) { pr.append(el('s', null, `฿${money(num(p.orig))}`)); pr.append(document.createTextNode(` -${Math.round((1 - num(p.price) / num(p.orig)) * 100)}%`)); }
+  body.append(pr);
+  if (!info) { body.append(el('p', 'note', 'สินค้าของคุณเอง: เตรียมจุดเด่น 3 ข้อ การรับประกัน และการจัดส่งไว้พูด')); card.append(body); return card; }
+  body.append(el('p', 'pb-tag', `“${info.tagline}”`));
+  const ul = el('ul');
+  info.points.forEach((x) => ul.append(el('li', null, x)));
+  body.append(ul);
+  const dl = el('dl');
+  const add = (k, v) => { if (v) dl.append(el('dt', null, k), el('dd', null, v)); };
+  info.specs.forEach(([k, v]) => add(k, v));
+  add('คุณภาพ', info.quality); add('รับประกัน', info.guarantee); add('จัดส่ง', info.shipping);
+  add('โปรวันนี้', info.promo); add('ความน่าเชื่อ', info.proof); add('ใบรับรอง', info.cert); add('วิธีโชว์', info.demo);
+  body.append(dl);
+  const faq = el('div', 'pb-faq');
+  faq.append(el('b', null, 'ลูกค้ามักถาม'));
+  info.faq.forEach(([q, ans]) => faq.append(el('div', null, `• ${q} → ${ans}`)));
+  body.append(faq);
+  info.avoid.forEach((x) => body.append(el('div', 'pb-avoid', `⚠️ ${x}`)));
+  const cr = PHOTO_CREDITS[info.sid];
+  if (cr) body.append(el('div', 'pb-credit', `ภาพ: ${cr}`));
+  card.append(body);
+  return card;
+}
+
+fetch('/products/credits.json').then((r) => (r.ok ? r.json() : {})).then((j) => {
+  PHOTO_CREDITS = j || {};
+  if (!$('#home').hidden) renderBasket();
+}).catch(() => {});
+
+function openBrief() {
+  showScreen('brief');
+  nextMission = rehearsal() ? pickMission() : null;
+  $('#briefMeta').textContent = `${rehearsal() ? `ซ้อม ${settings.minutes} นาที` : `ไลฟ์จริง สูงสุด ${CONFIG.liveMaxMinutes} นาที`} · ${settings.skin === 'tiktok' ? 'TikTok' : 'Shopee'} · ${category().name}${rehearsal() ? ` · ${DIFF_LABEL[settings.difficulty]}` : ''}`;
+  const mb = $('#briefMission');
+  mb.replaceChildren(el('span', 'm-ico', '🎯'), el('b', null, nextMission ? `ภารกิจ: ${nextMission.text}` : 'ไลฟ์จริง: ไม่มีคอมเมนต์จำลองและโค้ช จบแล้วได้คะแนนและวิดีโอ'));
+  $('#briefPlan').replaceChildren(...planRows().map(([time, text]) => { const li = el('li'); li.append(el('span', 'pl-time', time), document.createTextNode(text)); return li; }));
+  $('#briefProducts').replaceChildren(...products().map(productBrief));
+  $('#briefTechs').replaceChildren(...TECHNIQUES.filter(([title]) => settings.skin === 'tiktok' || !title.startsWith('พูดตามจริง')).map(([title, why, line]) => {
+    const li = el('li');
+    li.append(el('b', null, title), el('span', null, why), el('q', null, line));
+    return li;
+  }));
+}
+
 /* ---------------- screens ---------------- */
 function showScreen(id) {
-  ['home', 'studio', 'result'].forEach((s) => ($('#' + s).hidden = s !== id));
+  ['home', 'brief', 'studio', 'result'].forEach((s) => ($('#' + s).hidden = s !== id));
   document.body.classList.toggle('in-studio', id === 'studio');
   window.scrollTo(0, 0);
 }
@@ -492,9 +601,9 @@ function renderPinned() {
   S.ui.querySelectorAll('.js-off').forEach((e) => (e.textContent = base > shown ? `-${Math.round((1 - shown / base) * 100)}%` : ''));
   S.ui.querySelectorAll('.js-pno').forEach((e) => (e.textContent = String(S.pin + 1)));
   S.ui.querySelectorAll('.js-pimg').forEach((e) => {
-    e.style.backgroundImage = p.img ? `url("${p.img}")` : '';
+    e.style.backgroundImage = imgOf(p) ? `url("${imgOf(p)}")` : '';
     [...e.childNodes].filter((n) => n.nodeType === 3).forEach((n) => n.remove());
-    if (!p.img) e.append(document.createTextNode(category().emoji));
+    if (!imgOf(p)) e.append(document.createTextNode(category().emoji));
   });
   const tag = S.ui.querySelector('.js-flashtag');
   if (tag) {
@@ -852,17 +961,50 @@ function renderNotes() {
   const list = products();
   const cat = category();
   const p = pinned() || list[0];
-  const lines = [
-    `🛍️ สินค้าในไลฟ์นี้${list.length > 1 ? ' (กด ‹ › เพื่อสลับสินค้าที่ปักหมุด)' : ''}`,
-    ...list.map((x, i) => `${i === S.pin ? '👉' : '•'} ${x.name}: ราคาไลฟ์ ฿${money(num(x.price))}${num(x.orig) > num(x.price) ? ` (ปกติ ฿${money(num(x.orig))})` : ''}`),
-    `ลองเปิดแบบนี้: “${cat.pitch.replace('{name}', p?.name || 'สินค้า')}”`,
-    `หมวด${cat.name}: ลูกค้าอยากรู้`,
-    ...cat.talk.map((x) => `• ${x}`),
-    `• โชว์: ${cat.demo}`,
-  ];
-  if (settings.script.trim()) lines.push('📝 โน้ตของคุณ', ...settings.script.trim().split(/\n+/));
-  lines.push('ลำดับ: ดึงคน → จุดเด่น → โชว์ → รีวิว → บอกราคา → เร่ง → ชวนกดตะกร้า');
-  $('#prompterText').replaceChildren(...lines.map((x) => el('p', /^(🛍️|หมวด|📝)/.test(x) ? 'np-head' : '', x)));
+  const info = infoOf(p);
+  const lines = [[`🛍️ ${p?.name || 'สินค้า'} · ฿${money(num(p?.price))}${num(p?.orig) > num(p?.price) ? ` (ปกติ ฿${money(num(p?.orig))})` : ''}`, 'np-head']];
+  if (info) {
+    lines.push([`“${info.tagline}”`]);
+    info.points.forEach((x) => lines.push([`• ${x}`]));
+    info.specs.slice(0, 3).forEach(([k, v]) => lines.push([`• ${k}: ${v}`]));
+    lines.push([`🛡️ ${info.guarantee}`], [`🚚 ${info.shipping}`], [`🎁 ${info.promo}`], [`⭐ ${info.proof}`]);
+    lines.push(['❓ ถ้าลูกค้าถาม', 'np-head']);
+    info.faq.forEach(([q, a]) => lines.push([`${q} → ${a}`]));
+    if (settings.skin === 'tiktok') info.avoid.forEach((x) => lines.push([`⚠️ ${x}`]));
+  } else {
+    lines.push([`ลองเปิดแบบนี้: “${cat.pitch.replace('{name}', p?.name || 'สินค้า')}”`]);
+    cat.talk.forEach((x) => lines.push([`• ${x}`]));
+    lines.push([`• โชว์: ${cat.demo}`]);
+  }
+  if (list.length > 1) {
+    lines.push(['สินค้าอื่นในตะกร้า (กด ‹ › เพื่อสลับ)', 'np-head']);
+    list.forEach((x, i) => { if (x !== p) lines.push([`${i + 1}. ${x.name} · ฿${money(num(x.price))}`]); });
+  }
+  if (settings.script.trim()) { lines.push(['📝 โน้ตของคุณ', 'np-head']); settings.script.trim().split(/\n+/).forEach((x) => lines.push([x])); }
+  $('#prompterText').replaceChildren(...lines.map(([x, cls]) => el('p', cls || '', x)));
+}
+
+// One short instruction for what to do right now, following the 5-minute selling cycle.
+function stageFor(t) {
+  const p = pinned();
+  const info = infoOf(p) || {};
+  const cat = category();
+  const left = S.limit - t;
+  if (S.flash?.active && S.flash.type === 'flash') return `แฟลชเซล! ประกาศราคา ฿${money(S.flash.price)} นับถอยหลัง แล้วชวนกดตะกร้าซ้ำ`;
+  if (S.flash?.active) return 'คนกำลังออก: ถามคำถามให้พิมพ์ตอบ หรือแจกโค้ดส่วนลดตอนนี้';
+  if (left <= 60) return `ช่วงสุดท้าย: สรุปโปร “${info.promo || 'ราคาพิเศษในไลฟ์'}” แล้วนับถอยหลังปิดการขาย`;
+  if (t < 25) return `เปิดไลฟ์: “${info.tagline || cat.talk[0]}” แล้วทักทายคนที่เข้ามา`;
+  const pos = (t - 25) % 300;
+  if (pos < 60) return `เล่าปัญหาลูกค้า แล้วบอกจุดเด่น: ${info.points?.[0] || cat.talk[0]}`;
+  if (pos < 115) return `โชว์สินค้า: ${info.demo || cat.demo}`;
+  if (pos < 165) return `สร้างความเชื่อ: ${info.proof || 'เล่ารีวิวลูกค้าหรือประสบการณ์ตัวเอง'}`;
+  if (pos < 225) return `บอกราคา: ปกติ ฿${money(num(p?.orig) || num(p?.price))} → วันนี้ ฿${money(num(p?.price))}${info.promo ? ` + ${info.promo}` : ''}`;
+  if (pos < 265) return `เร่งและชวนกดตะกร้า: “กดตะกร้า เลือกเบอร์ ${S.pin + 1} ของมีจำนวนจำกัด”`;
+  return products().length > 1 ? 'ตอบคอมเมนต์ที่ค้าง แล้วกด › ไปสินค้าถัดไป' : 'ตอบคอมเมนต์ที่ค้าง แล้วเริ่มรอบใหม่ด้วยประโยคดึงคน';
+}
+function updateStage(t) {
+  const text = stageFor(t);
+  if (text !== S.stageText) { S.stageText = text; $('#stageText').textContent = text; }
 }
 
 function setupCoachPanel() {
@@ -875,8 +1017,11 @@ function setupCoachPanel() {
   $('#tpShow').hidden = true;
   $('#hintBox').hidden = true;
   $('#specialBox').hidden = true;
+  S.stageText = '';
+  $('#stageText').textContent = 'เตรียมประโยคเปิดไลฟ์ให้พร้อม';
   $('#missionBox').classList.remove('done');
-  S.mission = rehearsal() ? pickMission() : null;
+  S.mission = rehearsal() ? (nextMission || pickMission()) : null;
+  nextMission = null;
   $('#missionText').textContent = S.mission ? `ภารกิจ: ${S.mission.text}` : '';
   $('#missionNum').textContent = S.mission ? `0/${S.mission.target}` : '';
   $('#missionFill').style.width = '0%';
@@ -902,7 +1047,9 @@ function showHint(text, source) {
   if (!rehearsal() || !text) return;
   const t = elapsed();
   if (text === S.lastHint && t - S.lastHintAt < 60) return;
-  S.lastHint = text; S.lastHintAt = t; S.hintUntil = t + 9;
+  S.lastHint = text; S.lastHintAt = t; S.hintUntil = t + 12;
+  $('#hintSrc').textContent = source === 'ai' ? `AI ${fmtTime(t)}` : source === 'rule' ? `กฎ ${fmtTime(t)}` : `โค้ช ${fmtTime(t)}`;
+  $('#hintBox').classList.remove('old');
   S.hints.push({ t, text, source });
   $('#hintText').textContent = text;
   const box = $('#hintBox');
@@ -1110,7 +1257,8 @@ function onSecond(t) {
     updateSpecials(t);
     updateMission();
     localHint(t);
-    if (t > S.hintUntil) $('#hintBox').hidden = true;
+    if (t > S.hintUntil) $('#hintBox').classList.add('old'); // last feedback stays visible, dimmed
+    updateStage(t);
     if (S.tick % 50 === 0) renderChecks();
     maybeCallAi(t);
   }
@@ -1446,6 +1594,7 @@ async function callAi(t, newText) {
     session_id: S.sessionId,
     category: category().name,
     product: { name: p?.name, price: num(p?.price), orig: num(p?.orig) },
+    facts: (() => { const i = infoOf(p); return i ? [...i.points, ...i.specs.map(([k, v]) => `${k}: ${v}`), `รับประกัน: ${i.guarantee}`, `จัดส่ง: ${i.shipping}`, `โปร: ${i.promo}`, `ยอดขาย/รีวิว: ${i.proof}`].join(' | ') : ''; })(),
     others: products().filter((x) => x !== p).map((x) => x.name),
     screen: settings.skin, difficulty: settings.difficulty, elapsed: t,
     viewers: S.viewers, purchases: S.purchases,

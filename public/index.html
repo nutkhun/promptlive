@@ -56,7 +56,9 @@
 
   <section class="card">
     <h2>3. ตะกร้าสินค้า</h2>
-    <p class="note">เพิ่มได้สูงสุด 10 ชิ้น ใส่ราคาและส่วนลดเองได้ แตะรูปเพื่อเลือกรูป ถ่ายรูป หรือวางรูปที่ก๊อปไว้ (Ctrl+V / ⌘V)</p>
+    <span class="lbl">สินค้าตัวอย่างพร้อมข้อมูลครบ (แตะเพื่อเพิ่ม/เอาออก)</span>
+    <div class="catalog" id="catalogPicker"></div>
+    <p class="note">หรือเพิ่มสินค้าของคุณเอง สูงสุด 10 ชิ้น ใส่ราคาและส่วนลดเองได้ แตะรูปเพื่อเลือกรูป ถ่ายรูป หรือวางรูปที่ก๊อปไว้ (Ctrl+V / ⌘V)</p>
     <div class="basket" id="basket"></div>
     <div class="row">
       <button type="button" class="ghost" id="addProduct">+ เพิ่มสินค้า</button>
@@ -102,7 +104,7 @@
 
   <p class="ai-status" id="aiStatus">กำลังตรวจสอบ AI...</p>
 
-  <button type="button" id="startBtn" class="cta big">เปิดกล้องและเตรียมไลฟ์</button>
+  <button type="button" id="startBtn" class="cta big">ดูบรีฟก่อนไลฟ์</button>
 
   <section class="card" id="historyCard" hidden>
     <h2>คะแนนล่าสุดของคุณ</h2>
@@ -115,6 +117,35 @@
     ใช้ได้ดีที่สุดบน Chrome
   </footer>
 </main>
+
+<!-- ============ BRIEFING ============ -->
+<section id="brief" class="screen brief" hidden>
+  <header class="res-head">
+    <div class="logo small"><span class="logo-dot" aria-hidden="true"></span>PromptLive</div>
+    <span class="muted" id="briefMeta"></span>
+  </header>
+  <div class="card brief-hero">
+    <h2>บรีฟก่อนไลฟ์</h2>
+    <p class="muted">อ่าน 2 นาทีก่อนเริ่ม แล้วระหว่างไลฟ์โค้ชจะบอกทีละขั้นบนเทเลพรอมเตอร์</p>
+    <div class="mission brief-mission" id="briefMission"></div>
+  </div>
+  <section class="card">
+    <h2>แผนไลฟ์ของรอบนี้</h2>
+    <ol class="plan" id="briefPlan"></ol>
+  </section>
+  <section class="card">
+    <h2>บรีฟสินค้า</h2>
+    <div class="pbriefs" id="briefProducts"></div>
+  </section>
+  <section class="card">
+    <h2>เทคนิคไลฟ์ขายของที่ต้องใช้</h2>
+    <ol class="techs" id="briefTechs"></ol>
+  </section>
+  <div class="row brief-actions">
+    <button type="button" id="briefGo" class="cta big">พร้อมแล้ว เปิดกล้อง</button>
+    <button type="button" id="briefBack" class="ghost">กลับไปแก้</button>
+  </div>
+</section>
 
 <!-- ============ STUDIO (LIVE SCREEN) ============ -->
 <section id="studio" class="screen studio" hidden>
@@ -217,8 +248,9 @@
             <div class="m-body"><b id="specialText"></b><div class="m-bar"><i id="specialFill"></i></div></div>
             <span class="m-num" id="specialNum"></span>
           </div>
+          <div class="stage" id="stageBox"><span class="st-label">ตอนนี้</span><span id="stageText"></span></div>
           <div class="checks" id="checks"></div>
-          <div class="hint" id="hintBox" hidden role="status"><span aria-hidden="true">🤖</span><span id="hintText"></span></div>
+          <div class="hint" id="hintBox" hidden role="status"><span class="h-src" id="hintSrc">โค้ช</span><span id="hintText"></span></div>
         </div>
         <div class="prompter-view" id="prompterView"><div class="prompter-text" id="prompterText"></div></div>
         <div class="prompter-ctl">

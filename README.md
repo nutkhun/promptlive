@@ -15,6 +15,11 @@ Live at **https://promptlive.getworkdone.space**
 | Offline fallback when no AI key: keyword-based comments and capped scores | Browser |
 
 ### Rehearsal features
+- Mock product catalog: 3 fictional products per category (`public/catalog.js`) with photo, price, selling points,
+  specs, quality, guarantee, shipping, promotion, proof, FAQ answers and claims to avoid
+- Briefing screen before every session: mission, a 5-minute selling-cycle plan, product briefs, 10 live-commerce techniques
+- Coach teleprompter: a "now" line that follows the selling cycle, the latest coach/AI feedback, and the pinned
+  product's facts and FAQ answers
 - 10 product categories, each with its own viewer questions, reactions and objections (`public/data.js`)
 - Basket of up to 10 products: name, live price, normal price or discount %, photo (upload, camera, or paste)
 - Host can switch the pinned product during the live (‹ › control)
