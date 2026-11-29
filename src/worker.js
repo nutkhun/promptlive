@@ -166,7 +166,7 @@ async function saveSession(env, b) {
     await env.DB.prepare(`INSERT OR IGNORE INTO sessions (id, started_at, day, mode, skin, category, difficulty, minutes, device, installed, ai)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(b.id, now, bangkokDay(now), pickStr(b.mode, ['rehearsal', 'live']), pickStr(b.skin, ['tiktok', 'shopee']),
-        typeof b.category === 'string' ? b.category.slice(0, 20) : null, pickStr(b.difficulty, ['easy', 'normal', 'hard']),
+        typeof b.category === 'string' ? b.category.slice(0, 20) : null, pickStr(b.difficulty, ['easy', 'normal', 'hard', 'extreme']),
         int(b.minutes, 120), pickStr(b.device, ['phone', 'desktop']), b.installed ? 1 : 0, b.ai ? 1 : 0)
       .run();
     return;
@@ -187,7 +187,7 @@ const LIVE_SYSTEM = `You simulate the audience of a Thai live-commerce stream (T
 Your goals, in order:
 1. Realism. Comments must react to what the host actually said in the latest transcript: ask follow-ups about the exact claim, react to a price they just said, ask the question a real buyer would ask next, call out a vague or contradictory claim. Never generic filler when the host said something concrete.
 2. Honesty about performance. The audience mirrors the host. If the host is silent, mumbling, off-topic, or rambling with no product info, viewers get bored, confused or leave ("เงียบจัง", "ขายอะไรคะ", "ไปละ"). If the host is energetic, specific, answers questions and pushes a clear offer, viewers get excited and buy ("CF ค่ะ", "กดตะกร้าแล้ว").
-3. Training value. Questions should make the host practise (use the product facts so questions are specific, e.g. sizes, warranty, shipping, promo): price, shipping, sizes/colours/specs for the category, objections (especially on "hard" difficulty: haggling, doubt, "ร้านอื่นถูกกว่า"), and repeat unanswered questions impatiently.
+3. Training value. Questions should make the host practise (use the product facts so questions are specific, e.g. sizes, warranty, shipping, promo): price, shipping, sizes/colours/specs for the category, objections (especially on "hard" difficulty: haggling, doubt, "ร้านอื่นถูกกว่า"; on "extreme": a demanding buyer who asks many detailed follow-up questions in a row, compares with competitors and haggles hard), and repeat unanswered questions impatiently.
 
 Rules for comments:
 - Write like real Thai live-chat: short (usually 2-12 words), casual, ค่ะ/ครับ/คะ, slang and emoji sometimes, occasional typo is fine.

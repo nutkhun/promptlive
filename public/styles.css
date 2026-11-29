@@ -472,6 +472,54 @@ textarea { min-height: 200px; line-height: 1.65; resize: vertical; }
 .hint.old { opacity: .62; }
 @media (max-width: 640px) { .catalog { gap: 6px; } .cprod { font-size: .78rem; } }
 
+/* ---------- game: levels, missions, combo, superfan, confetti ---------- */
+.stage-card { gap: 6px; background: linear-gradient(135deg, color-mix(in srgb, var(--live) 18%, var(--panel)), var(--panel)); }
+.stg-head { display: flex; align-items: center; gap: 10px; font-family: var(--display); font-size: 1.15rem; }
+.stg-badge { background: var(--live); color: #fff; border-radius: 999px; padding: 2px 12px; font-size: .85rem; font-weight: 700; }
+.stg-goal { margin: 0; font-weight: 500; }
+.brief-stage { margin: 0; font-weight: 600; }
+.brief-missions { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.brief-missions li { background: var(--panel2); border-radius: 10px; padding: 8px 12px; }
+.mchips { display: flex; flex-wrap: nowrap; gap: 4px; overflow: hidden; }
+.mchip { flex: 1 1 0; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 3px; background: rgba(255,255,255,.12); border-radius: 8px; padding: 3px 4px; font-size: .82em; white-space: nowrap; }
+.mchip .mc-text { display: none; }
+.mchip b { font-variant-numeric: tabular-nums; }
+.mchip.done { background: color-mix(in srgb, var(--ok) 60%, transparent); }
+.mchip.failed { background: rgba(255,92,92,.35); }
+.combo { position: absolute; z-index: 4; right: 3%; top: 52%; display: flex; flex-direction: column; align-items: center; color: #fff; text-shadow: 0 2px 8px rgba(0,0,0,.6); pointer-events: none; }
+.combo b { font-family: var(--display); font-size: 3.4cqh; font-weight: 800; color: #ff4d7d; line-height: 1; }
+.combo small { font-size: 1.4cqh; font-weight: 700; }
+.combo.pop { animation: combopop .4s ease-out; }
+@keyframes combopop { 0% { transform: scale(1.7); } 100% { transform: scale(1); } }
+.superfan { position: absolute; z-index: 5; left: 7%; right: 7%; top: 30%; background: linear-gradient(135deg, #ffcf4a, #ff7aa2); color: #2a0b16; border-radius: 22px; padding: 18px 16px; text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,.5); display: flex; flex-direction: column; gap: 4px; pointer-events: none; }
+.superfan.show { animation: sfin .5s cubic-bezier(.2, 1.4, .4, 1); }
+@keyframes sfin { from { transform: scale(.4); opacity: 0; } }
+.superfan .sf-crown { font-size: 6cqh; line-height: 1; }
+.superfan b { font-family: var(--display); font-size: 2.6cqh; }
+.superfan p { margin: 0; font-size: 2.3cqh; font-weight: 600; }
+.fx { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 6; }
+.fx-page { position: fixed; z-index: 70; }
+.confetti { position: absolute; top: -12px; width: 9px; height: 14px; border-radius: 2px; animation: fall 2s ease-in forwards; }
+@keyframes fall { to { transform: translate(var(--dx), 110vh) rotate(var(--rot)); opacity: .9; } }
+.cm.sfan { background: linear-gradient(90deg, rgba(255,207,74,.95), rgba(255,122,162,.9)) !important; color: #2a0b16; }
+.cm.sfan .cm-name { color: #5a1230 !important; }
+.cm.tough-buyer { box-shadow: inset 3px 0 0 #ff5c5c; }
+.cm.tough-buyer .cm-name::after { content: ' ผู้ซื้อหิน'; background: #ff5c5c; color: #fff; border-radius: 4px; padding: 0 4px; margin-left: 4px; font-size: .8em; }
+.mlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.mlist li { background: var(--panel2); border-radius: 10px; padding: 8px 12px; }
+.mlist li.done { box-shadow: inset 3px 0 0 var(--ok); }
+.mlist li.failed { box-shadow: inset 3px 0 0 var(--bad); color: var(--muted); }
+
+/* bigger live comments */
+.ui-tiktok .cm { font-size: 1.85em; }
+.ui-tiktok .cm.sys { font-size: 1.15em; opacity: .85; }
+.ui-tiktok .cm .cav { width: 1.6em; height: 1.6em; font-size: .7em; }
+.ui-tiktok .cm-name { font-size: .7em; }
+.ui-shopee .cm { font-size: 1.75em; }
+.ui-shopee .cm.join, .ui-shopee .cm.sys { font-size: 1.2em; }
+.ui-tiktok .cmts { max-height: 34%; width: 80%; }
+.ui-shopee .cmts { max-height: 30%; width: 82%; }
+
 /* ---------- phones: everything larger ---------- */
 @media (max-width: 640px) {
   html, body { font-size: 18px; }

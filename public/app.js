@@ -3,6 +3,7 @@
 // what the host says, coaching hints and the final report; otherwise an offline engine takes over.
 import { CATEGORIES, GENERIC_QUESTIONS, CHAT, NAMES, HANDLES, MOVES, FILLERS, RULES, RIVAL_PLATFORMS } from './data.js';
 import { CATALOG, TECHNIQUES } from './catalog.js';
+import { STAGES, PASS_NEED, FEATURE_LABEL, DIFF_UNLOCK_LABEL, pickMissions, sfx, sfxInit, setMuted, confetti, toughQuestions } from './game.js';
 
 let PHOTO_CREDITS = {};
 const CATALOG_BY_SID = Object.fromEntries(Object.values(CATALOG).flat().map((x) => [x.sid, x]));
@@ -11,7 +12,7 @@ const infoOf = (p) => (p && p.sid ? CATALOG_BY_SID[p.sid] : null);
 const imgOf = (p) => (p && (p.img || (p.sid && PHOTO_CREDITS[p.sid] ? p.image : ''))) || '';
 
 const CONFIG = {
-  rehearsalMinutes: [5, 10, 15, 30, 60], // 10/15 and 30/60 unlock with good scores (see LEVELS)
+  rehearsalMinutes: [5, 15, 30, 60],     // 15 / 30 / 60 unlock by passing levels (see game.js STAGES)
   demoMinutes: 2,
   liveMaxMinutes: 60,
   maxProducts: 10,
@@ -94,22 +95,29 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 /* ---------------- settings ---------------- */
 const DEFAULTS = {
   mode: 'rehearsal', minutes: 5, skin: 'tiktok', difficulty: 'normal', category: 'skincare',
-  host: '', products: null, script: '', prompter: true, record: true, strict: true,
+  host: '', products: null, script: '', prompter: true, record: true, strict: true, sfx: true,
 };
 let settings = { ...DEFAULTS, ...store.get('pl.settings', {}) };
-// Longer rehearsals unlock after two 90+ scores on a full-length session of the previous level.
-const LEVELS = [
-  { minutes: [10, 15], needMin: 5, needScore: 90, needCount: 2 },
-  { minutes: [30, 60], needMin: 15, needScore: 90, needCount: 2 },
-];
-function levelProgress(level) {
-  return store.get('pl.history', []).filter((h) => h.mode === 'rehearsal' && h.min === level.needMin && h.overall >= level.needScore && h.dur >= level.needMin * 60 * 0.9).length;
+// The user's level ("stage"), kept on this device. Pass a level by completing 3 of 5 missions.
+function loadStage() {
+  let st = store.get('pl.stage', null);
+  if (!st || !st.n) {
+    // carry over unlocks earned under the earlier 90+ rule
+    const hist = store.get('pl.history', []);
+    const good = (min) => hist.filter((h) => h.mode === 'rehearsal' && h.min === min && h.overall >= 90).length >= 2;
+    st = { n: good(15) ? 3 : good(5) ? 2 : 1 };
+    store.set('pl.stage', st);
+  }
+  return st;
 }
-function isUnlocked(min) {
-  const level = LEVELS.find((l) => l.minutes.includes(min));
-  return !level || levelProgress(level) >= level.needCount;
-}
+let stage = loadStage();
+const curStage = () => STAGES[clamp(stage.n, 1, STAGES.length) - 1];
+const isUnlocked = (min) => curStage().minutes.includes(min);
+const diffUnlocked = (d) => curStage().diffs.includes(d);
+const hasFeature = (f) => settings.mode === 'rehearsal' && curStage().features.includes(f);
+const minLabel = (m) => (m === 60 ? '1 ชั่วโมง' : `${m} นาที`);
 if (![CONFIG.demoMinutes, ...CONFIG.rehearsalMinutes].includes(settings.minutes) || !isUnlocked(settings.minutes)) settings.minutes = DEFAULTS.minutes;
+if (!diffUnlocked(settings.difficulty)) settings.difficulty = 'normal';
 if (!['tiktok', 'shopee'].includes(settings.skin)) settings.skin = 'tiktok';
 if (!CATEGORIES.some((c) => c.id === settings.category)) settings.category = 'skincare';
 if (!Array.isArray(settings.products) || !settings.products.length) {
@@ -220,9 +228,9 @@ function initHome() {
     const c = e.target.closest('.chip');
     if (!c) return;
     const key = group.dataset.key;
-    if (key === 'minutes' && c.dataset.locked) {
-      const level = LEVELS.find((l) => l.minutes.includes(Number(c.dataset.value)));
-      toastHome(`🔒 ได้ ${level.needScore}+ คะแนนในการซ้อม ${level.needMin} นาที ${level.needCount} ครั้งเพื่อปลดล็อก (ตอนนี้ ${Math.min(levelProgress(level), level.needCount)}/${level.needCount})`);
+    if (c.dataset.locked) {
+      const need = STAGES.find((x) => (key === 'minutes' ? x.minutes.includes(Number(c.dataset.value)) : x.diffs.includes(c.dataset.value)));
+      toastHome(`🔒 ปลดล็อกที่ด่าน ${need.n} “${need.name}” · ผ่านภารกิจ ${PASS_NEED}/5 ในการซ้อม ${minLabel(curStage().passMin)} เพื่อเลื่อนขั้น`);
       return;
     }
     settings[key] = key === 'minutes' ? Number(c.dataset.value) : c.dataset.value;
@@ -448,18 +456,46 @@ function renderDurations() {
   const dur = $('#durChips');
   dur.replaceChildren(...[CONFIG.demoMinutes, ...CONFIG.rehearsalMinutes].map((m) => {
     const locked = !isUnlocked(m);
-    const label = m === CONFIG.demoMinutes ? `ทดลอง ${m} นาที` : m === 60 ? '1 ชั่วโมง' : `${m} นาที`;
+    const label = m === CONFIG.demoMinutes ? `ทดลอง ${m} นาที` : minLabel(m);
     const b = el('button', `chip${locked ? ' locked' : ''}`, locked ? `🔒 ${label}` : label);
     b.type = 'button';
     b.dataset.value = String(m);
     if (locked) b.dataset.locked = '1';
     return b;
   }));
-  const next = LEVELS.find((l) => levelProgress(l) < l.needCount);
-  const note = $('#unlockNote');
-  if (note) note.textContent = next
-    ? `ปลดล็อก ${next.minutes.map((x) => (x === 60 ? '1 ชั่วโมง' : `${x} นาที`)).join(' และ ')}: ได้ ${next.needScore}+ คะแนนในการซ้อม ${next.needMin} นาที ${next.needCount} ครั้ง (ตอนนี้ ${Math.min(levelProgress(next), next.needCount)}/${next.needCount})`
-    : 'ปลดล็อกครบทุกความยาวแล้ว 🎉';
+  $$('[data-key="difficulty"] .chip').forEach((c) => {
+    const locked = !diffUnlocked(c.dataset.value);
+    c.classList.toggle('locked', locked);
+    if (locked) c.dataset.locked = '1'; else delete c.dataset.locked;
+  });
+  renderStageCard();
+}
+
+// What the next level unlocks, in words.
+function nextUnlocks() {
+  const cur = curStage(), nxt = STAGES[cur.n];
+  if (!nxt) return [];
+  return [
+    ...nxt.minutes.filter((m) => !cur.minutes.includes(m)).map((m) => `⏱️ ซ้อม ${minLabel(m)}`),
+    ...nxt.diffs.filter((d) => !cur.diffs.includes(d)).map((d) => `😈 ผู้ชมระดับ${DIFF_UNLOCK_LABEL[d]}`),
+    ...nxt.features.filter((f) => !cur.features.includes(f)).map((f) => FEATURE_LABEL[f]),
+  ];
+}
+
+function renderStageCard() {
+  const box = $('#stageCard');
+  if (!box) return;
+  const cur = curStage();
+  const head = el('div', 'stg-head');
+  head.append(el('span', 'stg-badge', `ด่าน ${cur.n}`), el('b', null, cur.name));
+  const items = [head];
+  if (cur.features.length) items.push(el('p', 'note', `ปลดล็อกแล้ว: ${cur.features.map((f) => FEATURE_LABEL[f]).join(' · ')}`));
+  const nx = nextUnlocks();
+  if (nx.length) {
+    items.push(el('p', 'stg-goal', `เลื่อนขั้น: ผ่านภารกิจ ${PASS_NEED} ใน 5 ข้อ ในการซ้อม ${minLabel(cur.passMin)} (โหมดซ้อม)`));
+    items.push(el('p', 'note', `ด่านถัดไปปลดล็อก: ${nx.join(' · ')}`));
+  } else items.push(el('p', 'stg-goal', 'คุณอยู่ด่านสูงสุดแล้ว 🏆 ทำภารกิจให้ครบเพื่อรักษาฝีมือ'));
+  box.replaceChildren(...items);
 }
 
 function renderHistory() {
@@ -483,8 +519,8 @@ function renderHistory() {
 }
 
 /* ---------------- briefing before the live ---------------- */
-let nextMission = null;
-const DIFF_LABEL = { easy: 'ง่าย', normal: 'ปกติ', hard: 'ยาก' };
+let nextMissions = null;
+const DIFF_LABEL = { easy: 'ง่าย', normal: 'ปกติ', hard: 'ยาก', extreme: 'นรก' };
 // One selling cycle per product: 5 minutes normally, shorter so it fits 2- and 5-minute sessions.
 const STEP_SECS = [60, 55, 50, 60, 40, 35];
 const cycleSec = (totalSec) => clamp(totalSec - 85, 60, 300);
@@ -574,10 +610,14 @@ function techniqueExample(key) {
 
 function openBrief() {
   showScreen('brief');
-  nextMission = rehearsal() ? pickMission() : null;
+  nextMissions = rehearsal() ? newMissions() : null;
   $('#briefMeta').textContent = `${rehearsal() ? `ซ้อม ${settings.minutes} นาที` : `ไลฟ์จริง สูงสุด ${CONFIG.liveMaxMinutes} นาที`} · ${settings.skin === 'tiktok' ? 'TikTok' : 'Shopee'} · ${category().name}${rehearsal() ? ` · ${DIFF_LABEL[settings.difficulty]}` : ''}`;
-  const mb = $('#briefMission');
-  mb.replaceChildren(el('span', 'm-ico', '🎯'), el('b', null, nextMission ? `ภารกิจ: ${nextMission.text}` : 'ไลฟ์จริง: ไม่มีคอมเมนต์จำลองและโค้ช จบแล้วได้คะแนนและวิดีโอ'));
+  const cur = curStage();
+  $('#briefStage').textContent = rehearsal()
+    ? `ด่าน ${cur.n} · ${cur.name} — ทำให้ได้ ${PASS_NEED} ใน 5 ภารกิจ${settings.minutes >= (cur.passMin || 999) ? ' เพื่อเลื่อนขั้น' : ` (ต้องซ้อม ${minLabel(cur.passMin || 60)} ขึ้นไปจึงจะเลื่อนขั้น)`}`
+    : 'ไลฟ์จริง: ไม่มีคอมเมนต์จำลองและโค้ช จบแล้วได้คะแนนและวิดีโอ';
+  $('#briefMissions').replaceChildren(...(nextMissions || []).map((x) => { const li = el('li'); li.append(el('span', null, x.ico), document.createTextNode(` ${x.text}`)); return li; }));
+  $('#briefMissions').hidden = !rehearsal();
   $('#briefPlan').replaceChildren(...planRows().map(([time, text]) => { const li = el('li'); li.append(el('span', 'pl-time', time), document.createTextNode(text)); return li; }));
   $('#briefProducts').replaceChildren(...products().map(productBrief));
   $('#briefTechs').replaceChildren(...TECHNIQUES.filter(([key]) => settings.skin === 'tiktok' || key !== 'honest').map(([key, title, why]) => {
@@ -871,10 +911,11 @@ function detectMoves(txt, t) {
   if (products().some((p) => num(p.price) && flat.includes(String(num(p.price)))) || /฿\s?\d|\d+\s?(บาท|baht)/.test(flat)) recordMove('price', t);
 }
 
+const GOOD_MOVES = new Set(['greet', 'benefit', 'demo', 'proof', 'price', 'urgency', 'cta', 'engage']);
 function recordMove(k, t) {
   if (!S.moves[k]) S.moves[k] = [];
   const a = S.moves[k];
-  if (!a.length || t - a[a.length - 1] > 3) a.push(t);
+  if (!a.length || t - a[a.length - 1] > 3) { a.push(t); if (GOOD_MOVES.has(k)) goodMoment(t, k); }
   if (k === 'cta') S.ctaBoostUntil = t + 15;
   if (k === 'price') S.priceBoostUntil = t + 20;
   renderChecks();
@@ -885,7 +926,88 @@ function markAnswered(q, t) {
   q.answered = true;
   q.el?.classList.add('answered');
   S.boostAt = t;
+  S.engagement += 2;
+  if (q.tough) S.toughAnswered++;
   recordMove('engage', t);
+}
+
+/* ---------------- audience reactions: hearts, combo, superfan, VIP ---------------- */
+// The audience "likes what the host said": hearts and a chime on every selling move,
+// a heart combo from level 2, and superfans from level 3.
+function goodMoment(t, why) {
+  if (!rehearsal() || !S.running || t - S.lastGoodFx < 2.5) return;
+  S.lastGoodFx = t;
+  const comboOn = hasFeature('combo');
+  if (comboOn) {
+    S.combo = t - S.lastGoodAt <= 30 ? S.combo + 1 : 1;
+    S.maxCombo = Math.max(S.maxCombo, S.combo);
+    renderCombo();
+  }
+  S.lastGoodAt = t;
+  const n = 3 + (comboOn ? Math.min(12, S.combo) : 2);
+  for (let i = 0; i < n; i++) setTimeout(spawnHeart, i * 80);
+  if (comboOn && S.combo % 10 === 0) { sfx.combo(); confetti($('#fx'), 30); maybeSuperfan(t, why, true); }
+  else if (comboOn && S.combo % 5 === 0) sfx.combo();
+  else sfx.chime();
+}
+
+function renderCombo() {
+  const b = $('#combo');
+  b.hidden = S.combo < 3;
+  if (b.hidden) return;
+  $('#comboNum').textContent = `x${S.combo}`;
+  b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop');
+}
+
+const SUPERFAN_MSG = {
+  benefit: 'อธิบายจุดเด่นชัดมาก เข้าใจเลยว่าต้องซื้อ!', demo: 'โชว์ให้ดูแบบนี้ชอบมาก เห็นภาพเลย!', proof: 'รีวิวเยอะขนาดนี้ มั่นใจเลยค่ะ!',
+  price: 'ราคานี้คุ้มสุด ๆ ไม่รอแล้ว!', urgency: 'รีบกดก่อนหมดแล้วค่ะ!', cta: 'กดตะกร้าเรียบร้อย ขอบคุณที่บอกชัด!', engage: 'ตอบทุกคนเลย ประทับใจมาก!', greet: 'พูดเก่งมาก ดูทุกไลฟ์เลย!',
+};
+function maybeSuperfan(t, why, force) {
+  if (!hasFeature('superfan') || !S.running || t < 30 || t - S.superfanAt < 75) return;
+  if (!force && !(S.P > 0.72 && S.goodStreak >= 20)) return;
+  S.superfanAt = t;
+  S.superfans++;
+  S.engagement += 5;
+  const n = pick(NAMES);
+  const msg = SUPERFAN_MSG[why] || pick(Object.values(SUPERFAN_MSG));
+  popup('👑', `ซุปเปอร์แฟน · ${n}`, msg);
+  addComment(n, msg, 'sfan');
+  S.recentNames.add(n);
+}
+
+function popup(ico, title, msg) {
+  $('#sfCrown').textContent = ico;
+  $('#sfTitle').textContent = title;
+  $('#sfMsg').textContent = msg;
+  const box = $('#superfan');
+  box.hidden = false;
+  box.classList.remove('show'); void box.offsetWidth; box.classList.add('show');
+  sfx.cheer();
+  confetti($('#fx'), 80);
+  clearTimeout(S.popupT);
+  S.popupT = setTimeout(() => (box.hidden = true), 3600);
+}
+
+// A "tough buyer" persona (hard / extreme from level 3) who keeps asking detailed questions.
+function toughTick(t) {
+  const tb = S.tough;
+  if (!tb) return;
+  if (tb.cur) {
+    if (tb.cur.answered) { tb.cur = null; tb.next = t + (settings.difficulty === 'extreme' ? 22 : 38); }
+    else if (t - tb.cur.t > 35) {
+      addComment('เจ๊หมวย 🧐', pick(['ถามไปแล้วไม่ตอบ งั้นไม่ซื้อละ', 'ตอบไม่ตรงคำถามเลยนะ', 'ไม่ชัดเจน ขอผ่านก่อน']), 'tough');
+      S.toughMissUntil = t + 15;
+      tb.cur = null;
+      tb.next = t + 30;
+    }
+    return;
+  }
+  if (t < tb.next || !tb.queue.length) return;
+  const q = tb.queue.shift();
+  tb.cur = addQuestion({ display: 'เจ๊หมวย 🧐', thai: 'เจ๊หมวย' }, q.t, q.k, t);
+  tb.cur.tough = true;
+  tb.cur.el?.classList.add('tough-buyer');
 }
 
 /* ---------------- prohibited words / overclaims ---------------- */
@@ -1004,28 +1126,25 @@ function renderLiveTranscript() {
 }
 
 /* ---------------- coach panel: missions, checklist, hints, notes ---------------- */
-function pickMission() {
-  const d = settings.difficulty;
-  const short = settings.minutes <= CONFIG.demoMinutes;
-  const opts = [
-    { type: 'viewers', target: { easy: 80, normal: 150, hard: 250 }[d], label: (n) => `ทำยอดผู้ชมให้ถึง ${n} คน` },
-    { type: 'orders', target: { easy: 5, normal: 10, hard: 20 }[d], label: (n) => `ปิดการขายให้ได้ ${n} ชิ้น` },
-    { type: 'answers', target: { easy: 3, normal: 5, hard: 8 }[d], label: (n) => `ตอบคำถามผู้ชมให้ได้ ${n} ข้อ` },
-  ];
-  const m = pick(opts);
-  // targets are written for 15 minutes; viewers plateau, orders and answers grow with time
-  const f = settings.minutes / 15;
-  m.target = Math.max(2, Math.round(m.target * (m.type === 'viewers' ? clamp(0.35 + 0.65 * f, 0.35, 1.3) : clamp(f, 0.25, 3))));
-  if (short) m.target = Math.max(2, Math.ceil(m.target * 0.6));
-  return { ...m, text: m.label(m.target), done: false };
+function newMissions() {
+  return pickMissions({ minutes: settings.minutes, stage: curStage().n, diff: settings.difficulty, skin: settings.skin });
 }
 
-function missionProgress() {
-  const m = S.mission;
-  if (!m) return 0;
-  if (m.type === 'viewers') return S.peakViewers || 0;
-  if (m.type === 'orders') return S.purchases || 0;
-  return (S.pending || []).filter((q) => q.answered).length;
+function missionValue(m) {
+  switch (m.id) {
+    case 'viewers': return S.peakViewers || 0;
+    case 'engage': return S.engagement || 0;
+    case 'hearts': return S.heartsCount || 0;
+    case 'orders': return S.purchases || 0;
+    case 'cta': return (S.moves?.cta || []).length;
+    case 'flash': return (S.specials || []).filter((x) => x.type === 'flash' && x.success).length + (S.running && S.flash?.active && S.flash.type === 'flash' && S.flash.success ? 1 : 0);
+    case 'answers': return (S.pending || []).filter((q) => q.answered).length;
+    case 'names': return S.shoutouts || 0;
+    case 'combo': return S.maxCombo || 0;
+    case 'superfan': return S.superfans || 0;
+    case 'tough': return S.toughAnswered || 0;
+    default: return 0;
+  }
 }
 
 function renderNotes() {
@@ -1092,13 +1211,10 @@ function setupCoachPanel() {
   $('#specialBox').hidden = true;
   S.stageText = '';
   $('#stageText').textContent = 'เตรียมประโยคเปิดไลฟ์ให้พร้อม';
-  $('#missionBox').classList.remove('done');
-  S.mission = rehearsal() ? (nextMission || pickMission()) : null;
-  nextMission = null;
-  $('#missionText').textContent = S.mission ? `ภารกิจ: ${S.mission.text}` : '';
-  $('#missionNum').textContent = S.mission ? `0/${S.mission.target}` : '';
-  $('#missionFill').style.width = '0%';
+  S.missions = rehearsal() ? (nextMissions || newMissions()) : [];
+  nextMissions = null;
   S.moves = {};
+  renderMissionChips();
   renderChecks();
   renderTp();
 }
@@ -1183,6 +1299,9 @@ function initPrompterControls() {
   $('#tpFaster').addEventListener('click', () => setSpeed(0.25));
   $('#tpHide').addEventListener('click', () => { $('#prompter').hidden = true; $('#tpShow').hidden = false; });
   $('#tpShow').addEventListener('click', () => { $('#prompter').hidden = false; $('#tpShow').hidden = true; });
+  const renderSfx = () => { $('#sfxBtn').textContent = settings.sfx ? '🔔' : '🔕'; $('#sfxBtn').setAttribute('aria-pressed', String(settings.sfx)); };
+  renderSfx();
+  $('#sfxBtn').addEventListener('click', () => { settings.sfx = !settings.sfx; saveSettings(); setMuted(!settings.sfx || !rehearsal()); if (settings.sfx) { sfxInit(); sfx.chime(); } renderSfx(); });
   $('#pinPrev').addEventListener('click', () => switchPin(-1));
   $('#pinNext').addEventListener('click', () => switchPin(1));
 }
@@ -1192,6 +1311,7 @@ function switchPin(d) {
   S.pin = (S.pin + d + n) % n;
   renderPinned();
   renderNotes();
+  if (S.tough) S.tough.queue = toughQuestions(infoOf(pinned()), money(num(pinned()?.price)));
 }
 
 /* ---------------- recording (clean camera only, vertical) ---------------- */
@@ -1258,6 +1378,7 @@ function countdown() {
 
 async function go() {
   $('#ready').hidden = true;
+  sfxInit();
   initAudio();
   S.listening = true;
   startSpeech();
@@ -1269,6 +1390,7 @@ const DIFF = {
   easy: { flow: 1.1, leave: 0.8, start: 10 },
   normal: { flow: 0.8, leave: 1, start: 5 },
   hard: { flow: 0.55, leave: 1.3, start: 3 },
+  extreme: { flow: 0.5, leave: 1.4, start: 3 },
 };
 
 function beginSession() {
@@ -1282,7 +1404,11 @@ function beginSession() {
     aiFails: 0, aiCalls: 0, aiTranscriptMark: 0, peakViewers: 0, viewerLog: [],
     violations: [], strikes: 0, violationUntil: -1, suspended: null, rules: compiledRules(),
     stt: 'browser', sttFails: 0,
+    engagement: 0, heartsCount: 0, combo: 0, maxCombo: 0, lastGoodAt: -99, lastGoodFx: -99,
+    superfans: 0, superfanAt: -99, vipAt: -99, lastBuyFx: -99, toughAnswered: 0, toughMissUntil: -1, tough: null,
   });
+  setMuted(!settings.sfx || !rehearsal());
+  if (hasFeature('tough') && (settings.difficulty === 'hard' || settings.difficulty === 'extreme')) S.tough = { queue: toughQuestions(infoOf(pinned()), money(num(pinned()?.price))), next: 25, cur: null };
   S.limit = (rehearsal() ? settings.minutes : CONFIG.liveMaxMinutes) * 60;
   S.viewers = rehearsal() ? DIFF[settings.difficulty].start : 0;
   S.sessionId = crypto.randomUUID ? crypto.randomUUID() : `s${Date.now()}${Math.random().toString(36).slice(2, 10)}`;
@@ -1328,7 +1454,10 @@ function onSecond(t) {
     updateViewers(t);
     audienceActions(t);
     updateSpecials(t);
-    updateMission();
+    toughTick(t);
+    if (S.combo && (silenceRun() >= 6 || t - S.lastGoodAt > 30)) { S.combo = 0; renderCombo(); }
+    maybeSuperfan(t, null, false);
+    updateMissions(t);
     localHint(t);
     if (t > S.hintUntil) $('#hintBox').classList.add('old'); // last feedback stays visible, dimmed
     updateStage(t);
@@ -1374,7 +1503,8 @@ function updatePerformance(t) {
   if (t - S.boostAt < 10) bonus += 0.08;
   local += Math.min(0.18, bonus);
   if (S.srResults > 0 && S.pending.some((q) => !q.answered && t - q.t > 20 && t - q.t < 60)) local -= 0.08;
-  local += { easy: 0.05, normal: 0, hard: -0.07 }[settings.difficulty];
+  local += { easy: 0.05, normal: 0, hard: -0.07, extreme: -0.1 }[settings.difficulty];
+  if (t < (S.toughMissUntil || -1)) local -= 0.15; // ignored the tough buyer
   if (t < S.violationUntil) local -= 0.3; // viewers distrust overclaims
   const aiFresh = S.Pai != null && t - S.PaiAt < 35 && sil < 3 && talk >= 0.2;
   const target = clamp(aiFresh ? Math.min(0.45 * local + 0.55 * S.Pai, local + 0.3) : local, 0, 1);
@@ -1399,7 +1529,7 @@ function updateViewers(t) {
   S.viewed += arrivals;
   bind('viewed', fmtCount(S.viewed));
   if (arrivals && t - S.lastJoinAt >= 4 && Math.random() < 0.3) { addJoin(randomName().display); S.lastJoinAt = t; }
-  if (Math.random() < S.viewers * 0.0015 * P) { S.shares++; bind('shares', String(S.shares)); }
+  if (Math.random() < S.viewers * 0.0015 * P) { S.shares++; S.engagement++; bind('shares', String(S.shares)); }
 }
 
 // Comments, likes, gifts and orders all scale with how many people are watching and how
@@ -1423,10 +1553,17 @@ function audienceActions(t) {
 }
 
 function addPurchase() {
-  S.purchases++;
-  if (S.flash?.active) S.flash.sold++;
+  const t = elapsed();
+  let qty = 1;
+  if (hasFeature('vip') && S.P > 0.68 && t - S.vipAt > 60 && Math.random() < 0.15) qty = 5;
+  S.purchases += qty;
+  if (S.flash?.active) S.flash.sold += qty;
   const name = randomName().display;
-  showToast(settings.skin === 'tiktok' ? `🛍️ ${name} เพิ่งสั่งซื้อ` : `🛒 ${name} สั่งซื้อแล้ว`);
+  if (qty > 1) { S.vipAt = t; popup('💎', `ลูกค้า VIP · ${name}`, `สั่งทีเดียว ${qty} ชิ้น!`); }
+  else {
+    showToast(settings.skin === 'tiktok' ? `🛍️ ${name} เพิ่งสั่งซื้อ` : `🛒 ${name} สั่งซื้อแล้ว`);
+    if (t - S.lastBuyFx > 1.2) { S.lastBuyFx = t; sfx.bell(); confetti($('#fx'), 14); }
+  }
   renderPinned();
 }
 
@@ -1440,7 +1577,7 @@ function randomName() {
 function pushComment(node) {
   const box = uiq('.js-comments');
   box.append(node);
-  while (box.children.length > 8) box.firstElementChild.remove();
+  while (box.children.length > 6) box.firstElementChild.remove();
 }
 
 function addComment(name, text, cls, opts = {}) {
@@ -1459,7 +1596,7 @@ function addComment(name, text, cls, opts = {}) {
     c.append(el('span', 'cm-name', `${name}:`), tx);
   }
   pushComment(c);
-  if (!opts.host) { S.comments++; S.chat.push(`${name}: ${text}`); if (S.chat.length > 30) S.chat.shift(); }
+  if (!opts.host) { S.comments++; S.engagement++; S.chat.push(`${name}: ${text}`); if (S.chat.length > 30) S.chat.shift(); }
   return c;
 }
 
@@ -1481,8 +1618,10 @@ function introMessages() {
 function addQuestion(name, text, kws, t) {
   const c = addComment(name.display || name, text, 'q');
   const id = `q${S.pending.length + 1}`;
-  S.pending.push({ id, t, text, kws, el: c, answered: false, by: name.display || name });
+  const q = { id, t, text, kws, el: c, answered: false, by: name.display || name };
+  S.pending.push(q);
   if (name.thai) S.recentNames.add(name.thai);
+  return q;
 }
 
 function spawnComment(t) {
@@ -1508,7 +1647,7 @@ function localComment(t, openQ) {
   const said = (k) => { MOVE_RE[k].lastIndex = 0; return MOVE_RE[k].test(recent); };
   const sil = silenceRun();
   const P = S.P;
-  const hard = settings.difficulty === 'hard';
+  const hard = settings.difficulty === 'hard' || settings.difficulty === 'extreme';
   const oldQ = S.pending.find((q) => !q.answered && t - q.t > 20 && t - q.t < 60);
   const kind = weighted({
     bored: sil >= 5 ? 5 : (1 - P) * (1 - P) * 2,
@@ -1518,7 +1657,7 @@ function localComment(t, openQ) {
     question: openQ < 3 ? 2.2 : 0,
     react: said('benefit') || said('demo') ? 3 : 0.6,
     hype: 0.3 + P * P * 3,
-    objection: hard ? 1.6 * (1 - P * 0.4) : settings.difficulty === 'normal' ? 0.3 : 0,
+    objection: hard ? (settings.difficulty === 'extreme' ? 2.4 : 1.6) * (1 - P * 0.4) : settings.difficulty === 'normal' ? 0.3 : 0,
     hello: t < 30 ? 1.5 : 0.2,
   });
   if (kind === 'bored') { addComment(name.display, pick(CHAT.bored)); return; }
@@ -1560,6 +1699,8 @@ function spawnHeart() {
   uiq('.js-hearts').append(h);
   setTimeout(() => h.remove(), 2600);
   S.likes += 1 + Math.floor(Math.random() * 4);
+  S.heartsCount++;
+  if (S.heartsCount % 10 === 0) S.engagement++;
   bind('likesK', fmtK(S.likes)); bind('likesTh', fmtTh(S.likes));
 }
 
@@ -1580,22 +1721,67 @@ function spawnGift() {
   while (box.children.length > 2) box.firstElementChild.remove();
   setTimeout(() => g.remove(), 3500);
   S.gifts += x;
+  S.engagement += x;
 }
 
 /* ---------------- missions, flash sales, rescue ---------------- */
-function updateMission() {
-  const m = S.mission;
-  if (!m) return;
-  const p = missionProgress();
-  $('#missionNum').textContent = `${Math.min(p, m.target)}/${m.target}`;
-  $('#missionFill').style.width = pct(clamp(p / m.target));
-  if (!m.done && p >= m.target) {
-    m.done = true;
-    m.doneAt = elapsed();
-    $('#missionBox').classList.add('done');
-    $('#missionText').textContent = `ภารกิจสำเร็จ! ${m.text}`;
-    showToast('🎉 ภารกิจสำเร็จ!');
+function renderMissionChips() {
+  const box = $('#missionChips');
+  if (!box) return;
+  box.replaceChildren(...(S.missions || []).map((m) => {
+    const c = el('span', `mchip${m.done ? ' done' : ''}${m.failed ? ' failed' : ''}`);
+    c.title = m.text;
+    const val = m.flag || m.end ? (m.done ? '✓' : m.failed ? '✗' : m.end && !m.flag ? 'ตอนจบ' : '…') : `${Math.min(m.progress, m.target)}/${m.target}`;
+    c.append(el('span', null, m.ico), el('span', 'mc-text', m.text), el('b', null, val));
+    return c;
+  }));
+}
+
+function updateMissions(t) {
+  let changed = false;
+  for (const m of S.missions || []) {
+    if (m.done || m.failed) continue;
+    if (m.id === 'nosilence' && silenceRun() >= 10) { m.failed = true; changed = true; continue; }
+    if (m.id === 'clean' && S.violations.length) { m.failed = true; changed = true; continue; }
+    if (m.end) continue;
+    const v = missionValue(m);
+    if (v !== m.progress) { m.progress = v; changed = true; }
+    if (v >= m.target) {
+      m.done = true;
+      changed = true;
+      sfx.cheer();
+      confetti($('#fx'), 50);
+      showToast(`🎯 ภารกิจสำเร็จ: ${m.text}`);
+      const doneN = S.missions.filter((x) => x.done).length;
+      if (doneN === PASS_NEED) setTimeout(() => S.running && showToast(`🏅 ผ่านภารกิจ ${PASS_NEED}/5 แล้ว! ซ้อมให้ครบเวลาเพื่อเลื่อนขั้น`), 3300);
+    }
   }
+  if (changed || t % 5 === 0) renderMissionChips();
+}
+
+// End-of-session missions (score, no long silence, no prohibited words) and level progress.
+function finalizeMissions(result, m) {
+  for (const x of S.missions || []) {
+    if (x.done) continue;
+    if (x.id === 'score') { x.progress = result.overall; x.done = result.overall >= x.target; }
+    else if (x.id === 'nosilence') x.done = !x.failed && m.s10 === 0 && m.D >= 30;
+    else if (x.id === 'clean') x.done = !x.failed && m.srOK && !m.violations.length;
+    else { x.progress = missionValue(x); x.done = x.progress >= x.target; }
+    if (!x.done) x.failed = true;
+  }
+  const doneN = (S.missions || []).filter((x) => x.done).length;
+  const cur = curStage();
+  const fullLength = m.D >= settings.minutes * 60 * 0.9;
+  const longEnough = cur.passMin && settings.minutes >= cur.passMin;
+  const passed = rehearsal() && doneN >= PASS_NEED;
+  let levelUp = null;
+  if (passed && fullLength && longEnough && STAGES[cur.n]) {
+    const unlocked = nextUnlocks();
+    stage = { n: cur.n + 1 };
+    store.set('pl.stage', stage);
+    levelUp = { to: curStage(), unlocked };
+  }
+  return { doneN, passed, fullLength, longEnough, levelUp };
 }
 
 function updateSpecials(t) {
@@ -1672,7 +1858,7 @@ async function callAi(t, newText) {
     screen: settings.skin, difficulty: settings.difficulty, elapsed: t,
     viewers: S.viewers, purchases: S.purchases,
     comment_budget: clamp(Math.round(rate * 18), 0, 6),
-    mission: S.mission ? `${S.mission.text} (ตอนนี้ ${missionProgress()}/${S.mission.target})` : '',
+    mission: (S.missions || []).map((m) => `${m.text}${m.done ? ' ✓' : ''}`).join('; '),
     flash: S.flash?.active ? (S.flash.type === 'flash' ? `price ${S.flash.price} THB, sold ${S.flash.sold}/${S.flash.target}, ${Math.round(S.flash.end - t)}s left` : 'rescue challenge: viewers are leaving') : '',
     metrics: {
       talk: Math.round(avg(w.map((x) => x.talk)) * 100),
@@ -1759,6 +1945,7 @@ async function endSession() {
     ai = await requestReport(metrics);
   }
   const result = computeScore(metrics, ai);
+  S.missionResult = rehearsal() ? finalizeMissions(result, metrics) : null;
   reportSession({
     phase: 'end', duration_sec: metrics.D, score: result.overall, score_source: result.source, peak_viewers: metrics.viewers.peak,
     purchases: metrics.purchases, questions: metrics.asked, answered: metrics.answered, violations: metrics.violations.length, suspended: !!metrics.suspended,
@@ -1811,7 +1998,7 @@ function computeMetrics() {
     viewers: { start: vl[0] ?? (rehearsal() ? DIFF[settings.difficulty].start : 0), peak: S.peakViewers || 0, end: S.viewers || 0 },
     purchases: S.purchases || 0,
     specials: S.specials || [],
-    mission: S.mission,
+    missions: S.missions || [],
     hints: S.hints || [],
     violations: S.violations || [],
     strikes: S.strikes || 0,
@@ -1835,7 +2022,7 @@ async function requestReport(m) {
       fillers_pm: m.fpm.toFixed(1), chars_pm: Math.round(m.charsPm),
     },
     viewers: m.viewers, purchases: m.purchases,
-    mission: m.mission ? `${m.mission.text}: ${m.mission.done ? 'สำเร็จ' : 'ไม่สำเร็จ'}` : 'none (pre-record live)',
+    mission: m.missions.length ? m.missions.map((x) => `${x.text}: ${x.done ? 'done' : 'not yet'}`).join('; ') : 'none (pre-record live)',
     specials: m.specials.map((s) => s.type === 'flash' ? `flash sale at ${fmtTime(s.start)}: sold ${s.sold}/${s.target}` : `rescue at ${fmtTime(s.start)}: ${s.success ? 'recovered' : 'failed'}`).join('; '),
     questions: m.questions,
     violations: m.violations.map((v) => ({ t: fmtTime(v.t), quote: v.word, rule: v.label })),
@@ -1939,10 +2126,8 @@ function gradeOf(n) {
 function saveHistory(r) {
   const hist = store.get('pl.history', []);
   S.prev = [...hist].reverse().find((h) => h.mode === settings.mode) || null;
-  const before = LEVELS.map((l) => levelProgress(l) >= l.needCount);
-  hist.push({ ts: Date.now(), mode: settings.mode, overall: r.overall, dur: r.duration, min: rehearsal() ? settings.minutes : null });
+  hist.push({ ts: Date.now(), mode: settings.mode, overall: r.overall, dur: r.duration, min: rehearsal() ? settings.minutes : null, missions: S.missionResult?.doneN ?? null });
   store.set('pl.history', hist.slice(-60));
-  S.unlocked = LEVELS.filter((l, i) => !before[i] && levelProgress(l) >= l.needCount).flatMap((l) => l.minutes);
 }
 
 const LOCAL_FIX = {
@@ -1964,7 +2149,7 @@ function renderResult(r, m, ai, blob) {
       : r.overall >= 50 ? 'มาถูกทางแล้ว ยังขาดหลายจุดที่ทำให้ปิดการขายได้'
         : r.overall >= 30 ? 'ยังต้องฝึกพื้นฐานการขาย ดู 3 ข้อด้านล่างก่อน'
           : 'เพิ่งเริ่มต้น ลองพูดต่อเนื่องและบอกราคาให้ชัดก่อน';
-  if (S.unlocked?.length) setTimeout(() => toastHome(`🎉 ปลดล็อกการซ้อม ${S.unlocked.map((x) => (x === 60 ? '1 ชั่วโมง' : `${x} นาที`)).join(' และ ')} แล้ว!`), 800);
+  renderMissionResult();
   $('#deltaText').textContent = S.prev
     ? (r.overall - S.prev.overall >= 0 ? `ดีขึ้น +${r.overall - S.prev.overall} จากครั้งก่อน` : `ลดลง ${r.overall - S.prev.overall} จากครั้งก่อน`)
     : 'ครั้งแรกในโหมดนี้ เริ่มเก็บสถิติแล้ว';
@@ -2023,7 +2208,6 @@ function renderResult(r, m, ai, blob) {
   out.replaceChildren(...rows.map(([k, v]) => { const d = el('div'); d.append(el('dt', null, k), el('dd', null, v)); return d; }));
   const sp = $('#specialsList');
   const items = [];
-  if (m.mission) items.push(`${m.mission.done ? '✅' : '❌'} ภารกิจ: ${m.mission.text}`);
   m.specials.forEach((s) => items.push(s.type === 'flash'
     ? `${s.success ? '⚡✅' : '⚡❌'} แฟลชเซลนาทีที่ ${fmtTime(s.start)}: ขายได้ ${s.sold}/${s.target} ชิ้น`
     : `${s.success ? '🚨✅' : '🚨❌'} ช่วงคนออก นาทีที่ ${fmtTime(s.start)}: ${s.success ? 'ดึงผู้ชมกลับมาได้' : 'ดึงกลับไม่ได้'}`));
@@ -2072,6 +2256,32 @@ function renderResult(r, m, ai, blob) {
     pEl.append(el('time', null, fmtTime(f.t)), document.createTextNode(f.text));
     ft.append(pEl);
   });
+}
+
+function renderMissionResult() {
+  const card = $('#missionsCard');
+  const mr = S.missionResult;
+  card.hidden = !mr;
+  if (!mr) return;
+  $('#missionsList').replaceChildren(...S.missions.map((x) => {
+    const li = el('li', x.done ? 'done' : 'failed');
+    const val = x.flag ? '' : x.id === 'score' ? ` (${x.progress}%)` : ` (${Math.min(x.progress, x.target)}/${x.target})`;
+    li.append(el('span', null, x.done ? '✅' : '❌'), document.createTextNode(` ${x.ico} ${x.text}${val}`));
+    return li;
+  }));
+  const v = $('#missionsVerdict');
+  const note = $('#stageNote');
+  if (mr.levelUp) {
+    v.textContent = `🎉 ผ่าน ${mr.doneN}/5 ภารกิจ! เลื่อนขั้นเป็นด่าน ${mr.levelUp.to.n}: ${mr.levelUp.to.name}`;
+    note.textContent = `ปลดล็อกใหม่: ${mr.levelUp.unlocked.join(' · ')}`;
+    setTimeout(() => { sfxInit(); sfx.cheer(); confetti($('#fxPage'), 120); }, 600);
+  } else if (mr.passed) {
+    v.textContent = `🏅 ผ่าน ${mr.doneN}/5 ภารกิจ!`;
+    note.textContent = !STAGES[curStage().n] ? 'คุณอยู่ด่านสูงสุดแล้ว' : !mr.fullLength ? 'จบก่อนเวลา: ต้องซ้อมให้ครบเวลาจึงจะเลื่อนขั้น' : `ต้องผ่านในการซ้อม ${minLabel(curStage().passMin)} จึงจะเลื่อนขั้นเป็นด่าน ${curStage().n + 1}`;
+  } else {
+    v.textContent = `ทำได้ ${mr.doneN}/5 ภารกิจ (ต้องได้ ${PASS_NEED} เพื่อผ่าน)`;
+    note.textContent = 'รอบหน้าภารกิจจะสุ่มใหม่ ลองโฟกัสข้อที่ใกล้สำเร็จที่สุดก่อน';
+  }
 }
 
 function smooth(arr, k) { return arr.map((_, i) => avg(arr.slice(Math.max(0, i - k + 1), i + 1))); }

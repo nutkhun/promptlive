@@ -1,7 +1,7 @@
 // PromptLive service worker: makes the site installable and keeps the app shell available offline.
 // AI calls (/api/*) and camera/media always go to the network.
-const CACHE = 'promptlive-v2';
-const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/data.js', '/manifest.webmanifest', '/icons/icon-192.png'];
+const CACHE = 'promptlive-v3';
+const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/data.js', '/catalog.js', '/game.js', '/manifest.webmanifest', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

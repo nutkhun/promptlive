@@ -27,6 +27,8 @@
     <p class="tag">ซ้อมไลฟ์ให้ปัง ก่อนออกไลฟ์จริง</p>
   </header>
 
+  <section class="card stage-card" id="stageCard"></section>
+
   <section class="card">
     <h2>1. เลือกโหมด</h2>
     <div class="modes" role="radiogroup" aria-label="โหมด">
@@ -44,7 +46,6 @@
     <div id="durationRow" class="field">
       <span class="lbl">ระยะเวลาซ้อม</span>
       <div class="chips" id="durChips" data-key="minutes"></div>
-      <p class="note" id="unlockNote"></p>
     </div>
     <p id="liveNote" class="note" hidden>กดเริ่มแล้วอัดทันที สูงสุด <b class="js-livemax">60</b> นาที กด “จบไลฟ์” ได้ทุกเมื่อ จบแล้วได้คะแนนและวิดีโอไว้โพสต์</p>
   </section>
@@ -83,7 +84,8 @@
       <div class="chips" data-key="difficulty">
         <button type="button" class="chip" data-value="easy">😊 ง่าย</button>
         <button type="button" class="chip" data-value="normal">🙂 ปกติ</button>
-        <button type="button" class="chip" data-value="hard">😈 ยาก (ผู้ชมต่อราคา/แซว)</button>
+        <button type="button" class="chip" data-value="hard">😈 ยาก (ผู้ซื้อหินถามละเอียด)</button>
+        <button type="button" class="chip" data-value="extreme">🔥 นรก (ถามไม่หยุด ต่อราคาหนัก)</button>
       </div>
     </div>
     <div class="field">
@@ -128,7 +130,8 @@
   <div class="card brief-hero">
     <h2>บรีฟก่อนไลฟ์</h2>
     <p class="muted">อ่าน 2 นาทีก่อนเริ่ม แล้วระหว่างไลฟ์โค้ชจะบอกทีละขั้นบนเทเลพรอมเตอร์</p>
-    <div class="mission brief-mission" id="briefMission"></div>
+    <p class="brief-stage" id="briefStage"></p>
+    <ul class="brief-missions" id="briefMissions"></ul>
   </div>
   <section class="card">
     <h2>แผนไลฟ์ของรอบนี้</h2>
@@ -239,11 +242,7 @@
 
       <div class="prompter" id="prompter">
         <div class="coachp" id="coachp">
-          <div class="mission" id="missionBox">
-            <span class="m-ico" aria-hidden="true">🎯</span>
-            <div class="m-body"><b id="missionText">ภารกิจ</b><div class="m-bar"><i id="missionFill"></i></div></div>
-            <span class="m-num" id="missionNum"></span>
-          </div>
+          <div class="mchips" id="missionChips"></div>
           <div class="mission special" id="specialBox" hidden>
             <span class="m-ico" id="specialIco" aria-hidden="true">⚡</span>
             <div class="m-body"><b id="specialText"></b><div class="m-bar"><i id="specialFill"></i></div></div>
@@ -259,6 +258,7 @@
           <button type="button" id="tpSlower" aria-label="ช้าลง">−</button>
           <span id="tpSpeed">1x</span>
           <button type="button" id="tpFaster" aria-label="เร็วขึ้น">+</button>
+          <button type="button" id="sfxBtn" aria-label="เสียงเอฟเฟกต์">🔔</button>
           <button type="button" id="tpHide">ซ่อน</button>
         </div>
       </div>
@@ -279,6 +279,14 @@
         <b>ไลฟ์ถูกระงับ</b>
         <p id="suspendedText">ละเมิดนโยบายของแพลตฟอร์ม</p>
       </div>
+
+      <div class="combo" id="combo" hidden><b id="comboNum">x3</b><small>คอมโบหัวใจ</small></div>
+      <div class="superfan" id="superfan" hidden role="status">
+        <div class="sf-crown" id="sfCrown">👑</div>
+        <b id="sfTitle">ซุปเปอร์แฟน</b>
+        <p id="sfMsg"></p>
+      </div>
+      <div class="fx" id="fx" aria-hidden="true"></div>
 
       <div class="ready" id="ready">
         <p id="readyMsg">กำลังเปิดกล้อง...</p>
@@ -350,6 +358,13 @@
       <p id="deltaText" class="muted"></p>
     </div>
   </div>
+
+  <section class="card" id="missionsCard" hidden>
+    <h2>ภารกิจรอบนี้</h2>
+    <p class="headline" id="missionsVerdict"></p>
+    <ul class="mlist" id="missionsList"></ul>
+    <p class="note" id="stageNote"></p>
+  </section>
 
   <section class="card caps" id="capsCard" hidden>
     <h2>ทำไมคะแนนถูกจำกัด</h2>
@@ -424,6 +439,7 @@
   </div>
 </div>
 
+<div class="fx fx-page" id="fxPage" aria-hidden="true"></div>
 <script type="module" src="app.js"></script>
 </body>
 </html>

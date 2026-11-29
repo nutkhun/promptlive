@@ -23,13 +23,31 @@ Live at **https://promptlive.getworkdone.space**
 - 10 product categories, each with its own viewer questions, reactions and objections (`public/data.js`)
 - Basket of up to 10 products: name, live price, normal price or discount %, photo (upload, camera, or paste)
 - Host can switch the pinned product during the live (‹ › control)
-- AI coach panel: mission (viewers / orders / answered questions), checklist of selling moves, pop-up hints
+- AI coach panel: 5 mission chips, checklist of selling moves, pop-up hints
 - Flash-sale mission when the host is doing well; rescue challenge when viewers are leaving
 - Pre-record Live mode: same screen, no audience simulation, up to 60 min (`CONFIG.liveMaxMinutes`)
 - Prohibited words and overclaims (Thai FDA advertising rules + platform policy, `RULES` in `public/data.js`):
   medical claims, absolute/100% claims, fast or permanent results, off-platform selling, rival platforms,
   profanity, attacking competitors. The AI also catches paraphrases. Each one shows a platform warning and
   drops viewers; 3 strikes cut the live (`CONFIG.strikeLimit`). Can be turned off in setup.
+
+### Levels and missions (`public/game.js`)
+Every rehearsal draws 5 random missions (at least one audience, one sales and one skill mission), e.g. reach N
+viewers, N engagements, N orders, score 70 %+, answer N questions, no silence over 10 s. Targets scale with the
+session length, the level and the audience difficulty. Complete 3 of 5 in a full-length rehearsal of the level's
+length to move up. The 2-minute trial never levels up. Progress is stored on the device (`localStorage pl.stage`).
+
+| Level | Lengths | Audience | Unlocks | Pass on |
+|---|---|---|---|---|
+| 1 มือใหม่หัดไลฟ์ | 2, 5 min | easy, normal | | 5 min |
+| 2 นักขายฝึกหัด | +15 min | | heart combos | 15 min |
+| 3 นักขายตัวจริง | +30 min | +hard | superfan pop-ups, tough buyer (hard) | 30 min |
+| 4 ไลฟ์สตาร์ | +60 min | +extreme | VIP multi-piece orders | 60 min |
+| 5 ตำนานไลฟ์ | all | all | all | |
+
+Feedback: a chime and hearts when the host makes a selling move, a bell and confetti on each order, a cheer
+and confetti on missions, superfans and level-ups (sounds are synthesised; 🔔 button mutes; silent in
+Pre-record Live). The score rubric is the same at every level and difficulty, so scores stay comparable.
 
 ### Scoring (100 points)
 Built on the live-selling structure top hosts use (hook → product → trust → offer/urgency → close):
@@ -84,6 +102,7 @@ Serves `public/` and the Worker on the Cloudflare Workers free plan, at `promptl
 - `public/index.html`, `public/styles.css`: screens
 - `public/app.js`: camera, audience simulation, coach, AI calls, scoring, recording (tunables in `CONFIG`)
 - `public/data.js`: product categories and Thai chat content
+- `public/game.js`: levels, missions, sound effects, confetti, tough-buyer questions
 - `src/worker.js`: AI endpoints (prompts, JSON schemas, rate limit, usage logging)
 - `src/admin.js`, `public/admin/`: admin dashboard (login, settings, pricing, summaries)
 - `migrations/`: D1 database schema
