@@ -9,7 +9,8 @@
 // Secrets: ANTHROPIC_API_KEY, ADMIN_PASSWORD, AUTH_SECRET. Var: GOOGLE_CLIENT_ID. Data lives in D1 (binding DB).
 import Anthropic from '@anthropic-ai/sdk';
 import { handleAdmin, getSettings, todayCost, bangkokDay, priceOf } from './admin.js';
-import { handleAuth, userIdFrom } from './auth.js';
+import { handleAuth, userIdFrom, authEnabled } from './auth.js';
+import { startSession, refundUnused, sessionAllowed, createCheckout, confirmCheckout, stripeWebhook, dashboard } from './billing.js';
 
 const MAX_LIVE_BODY = 40_000;
 const MAX_REPORT_BODY = 120_000;
@@ -47,18 +48,39 @@ export default {
       return json({ ai: st.ok, reason: st.reason, live_interval_sec: st.settings.live_interval_sec, stt: Boolean(env.AI) });
     }
     if (path === '/api/me') return handleAuth(request, env, path);
+    if (path === '/api/dashboard' && request.method === 'GET') {
+      const uid = authEnabled(env) ? await userIdFrom(request, env) : null;
+      return uid ? dashboard(env, uid) : json({ error: 'signed_out' }, 401);
+    }
+    // Stripe calls this from its servers (no Origin header); it is verified by signature instead.
+    if (path === '/api/stripe/webhook' && request.method === 'POST') return stripeWebhook(request, env);
     if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
 
     // Only this site's own pages may call these endpoints.
     if (request.headers.get('origin') !== url.origin) return json({ error: 'forbidden' }, 403);
     if (path.startsWith('/api/auth/') || path === '/api/progress' || path === '/api/profile') return handleAuth(request, env, path);
+    // With sign-in on, every session and AI call belongs to a signed-in user (credits are checked on the server).
+    const uid = authEnabled(env) ? await userIdFrom(request, env).catch(() => null) : null;
+    if (authEnabled(env) && !uid) return json({ error: 'signed_out' }, 401);
+    if (path === '/api/session/start' || path === '/api/credits/checkout' || path === '/api/credits/confirm') {
+      const raw = await request.text();
+      if (raw.length > 4000) return json({ error: 'too_large' }, 413);
+      let b;
+      try { b = JSON.parse(raw); } catch { return json({ error: 'bad_json' }, 400); }
+      if (path === '/api/session/start') return startSession(env, uid, b);
+      if (!uid) return json({ error: 'signed_out' }, 401);
+      return path === '/api/credits/checkout' ? createCheckout(env, uid, url.origin, b) : confirmCheckout(env, uid, b);
+    }
     if (env.AI_LIMIT) {
       const ip = request.headers.get('cf-connecting-ip') || 'unknown';
       const { success } = await env.AI_LIMIT.limit({ key: ip });
       if (!success) return json({ error: 'rate_limited' }, 429);
     }
 
-    if (path === '/api/transcribe') return transcribe(request, env, ctx);
+    if (path === '/api/transcribe') {
+      if (uid && !(await sessionAllowed(env, uid, request.headers.get('x-session-id')))) return json({ error: 'no_session' }, 403);
+      return transcribe(request, env, ctx);
+    }
     const route = { '/api/live': 'live', '/api/report': 'report', '/api/session': 'session' }[path];
     if (!route) return json({ error: 'not_found' }, 404);
     const raw = await request.text();
@@ -67,10 +89,10 @@ export default {
     try { body = JSON.parse(raw); } catch { return json({ error: 'bad_json' }, 400); }
 
     if (route === 'session') {
-      const uid = await userIdFrom(request, env).catch(() => null);
       ctx.waitUntil(saveSession(env, body, uid).catch((e) => console.error('session save failed', e)));
       return json({ ok: true });
     }
+    if (uid && !(await sessionAllowed(env, uid, body.session_id))) return json({ error: 'no_session' }, 403);
 
     const st = await aiState(env);
     if (!st.ok) return json({ error: st.reason }, 503);
@@ -168,6 +190,7 @@ async function saveSession(env, b, uid = null) {
   if (!env.DB || typeof b.id !== 'string' || !/^[\w-]{8,40}$/.test(b.id)) return;
   const now = Date.now();
   if (b.phase === 'start') {
+    if (authEnabled(env)) return; // with sign-in on, sessions start through /api/session/start (credits)
     await env.DB.prepare(`INSERT OR IGNORE INTO sessions (id, started_at, day, mode, skin, category, difficulty, minutes, device, installed, ai, user_id)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(b.id, now, bangkokDay(now), pickStr(b.mode, ['rehearsal', 'live']), pickStr(b.skin, ['tiktok', 'shopee']),
@@ -177,11 +200,21 @@ async function saveSession(env, b, uid = null) {
     return;
   }
   if (b.phase === 'end') {
+    const owner = await env.DB.prepare('SELECT user_id FROM sessions WHERE id = ?').bind(b.id).first();
+    if (!owner || (owner.user_id && owner.user_id !== uid)) return;
+    const advice = b.advice && typeof b.advice === 'object' ? JSON.stringify({
+      headline: str(b.advice.headline, 200), fixes: (Array.isArray(b.advice.fixes) ? b.advice.fixes : []).slice(0, 4).map((x) => str(x, 160)),
+      strengths: (Array.isArray(b.advice.strengths) ? b.advice.strengths : []).slice(0, 3).map((x) => str(x, 160)),
+      weakest: str(b.advice.weakest, 40), product: str(b.advice.product, 100),
+    }) : null;
     await env.DB.prepare(`UPDATE sessions SET ended_at = ?, duration_sec = ?, score = ?, score_source = ?, peak_viewers = ?, purchases = ?,
-      questions = ?, answered = ?, violations = ?, suspended = ?, stt = ? WHERE id = ?`)
+      questions = ?, answered = ?, violations = ?, suspended = ?, stt = ?, items = ?, sales_thb = ?, missions_done = ?, missions_total = ?, advice = ?
+      WHERE id = ? AND ended_at IS NULL`)
       .bind(now, int(b.duration_sec, 7200), int(b.score, 100), pickStr(b.score_source, ['ai', 'offline', 'none']), int(b.peak_viewers),
-        int(b.purchases), int(b.questions), int(b.answered), int(b.violations), b.suspended ? 1 : 0, pickStr(b.stt, ['browser', 'server', 'none']), b.id)
+        int(b.purchases), int(b.questions), int(b.answered), int(b.violations), b.suspended ? 1 : 0, pickStr(b.stt, ['browser', 'server', 'none']),
+        int(b.items, 100000), int(b.sales_thb, 100000000), int(b.missions_done, 20), int(b.missions_total, 20), advice, b.id)
       .run();
+    if (uid) await refundUnused(env, b.id, uid, b.duration_sec);
   }
 }
 
@@ -217,7 +250,7 @@ moves: which core selling moves the host clearly did in the latest transcript (g
 
 violations: only when check_rules is true. List claims in the LATEST transcript that break Thai FDA (อย.) advertising rules or live-commerce platform policy, including paraphrases a word list would miss. rule is one of: medical (claims to treat/cure/prevent disease, replace medicine), absolute (best/No.1/100%/guaranteed results/no side effects/"อย. รับรองปลอดภัย"), result (fast or permanent results, e.g. whiter in 7 days, lose 10 kg), offplatform (LINE, phone number, bank transfer, buying outside the app), platform (naming a rival platform listed in rival_platforms), profanity, disparage (attacking competitors). severity 2 for medical, offplatform and profanity, otherwise 1. quote = the exact words from the transcript. Only clear cases; an empty list when nothing is wrong.
 
-hint: ONE short Thai coaching line (max ~70 characters) for the teleprompter telling the host the single most valuable thing to do next. Make it concrete for THIS product: quote the exact unsaid selling point or spec from the list, the real price numbers, the product name, or the open question to answer - never generic advice like "พูดจุดเด่น". Examples of the style: "ยังไม่บอกราคา: ปกติ 1,590 วันนี้ 890 บาท", "ตอบคุณมิ้นท์ก่อน: ส่งฟรี 1-3 วัน", "พูดจุดเด่น: แบตอยู่ได้ 30 ชม.", "พูดชื่อสินค้าซ้ำ คนเพิ่งเข้ามาไม่รู้ว่าขายอะไร". Empty string if the host is doing very well and nothing is urgent.`;
+hint: ONE short Thai coaching line (max ~70 characters) for the teleprompter telling the host the single most valuable thing to do next. Make it concrete for THIS product: quote the exact unsaid selling point or spec from the list, the real price numbers, the product name, or the open question to answer - never generic advice like "พูดจุดเด่น". Examples of the style: "ยังไม่บอกราคา: ปกติ 1,590 วันนี้ 890 บาท", "ตอบคุณมิ้นท์ก่อน: ส่งฟรี 1-3 วัน", "พูดจุดเด่น: แบตอยู่ได้ 30 ชม.", "พูดชื่อสินค้าซ้ำ คนเพิ่งเข้ามาไม่รู้ว่าขายอะไร". When nothing is urgent, coach a professional technique that fits the moment: a 15-second recap for newcomers every 3-5 minutes (what is being sold, normal vs live price, basket number), the price ladder (normal -> live -> voucher -> per day), a 1/2/3 bundle when nobody buys, a one-character poll when viewers drop, reading a question aloud with the name then answering and re-closing, honest scarcity with real numbers, thanking buyers by display name. Empty string if the host is doing very well and nothing is urgent.`;
 
 function liveSchema() {
   return {

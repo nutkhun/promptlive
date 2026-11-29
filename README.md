@@ -104,6 +104,21 @@ them to any device; each session summary records the user. Without them the app 
 4. `openssl rand -base64 48 | npx wrangler secret put AUTH_SECRET` (also signs the admin cookie)
 5. `npx wrangler d1 migrations apply promptlive-db --remote`, then deploy.
 
+### Roles, credits and payments (`src/billing.js`, needs Google sign-in)
+- Roles: **Admin** (no limits), **Creator** and **Seller** (limits per tier set in /admin: longest session,
+  pre-record live on/off, sessions per day). Everyone picks any audience difficulty. Set roles in /admin → users.
+- Credits: 1 credit = 1 minute = 6 THB (admin can change the price). Packs of 5/10/20/30/60. New accounts get
+  2 free credits (admin setting). A session reserves its length on the server at the start; unused whole minutes
+  are refunded at the end. AI calls are only accepted for the user's own live session, so credits cannot be skipped.
+- Stripe Checkout (THB). Secrets: `STRIPE_SECRET_KEY` (sk_test_... first), `STRIPE_WEBHOOK_SECRET` (whsec_...).
+  Webhook endpoint: `https://promptlive.getworkdone.space/api/stripe/webhook`, events
+  `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`.
+  The app also confirms the payment itself when the user returns from Stripe.
+- My dashboard (in the app): credits and payments, time practised, scores and improvement, status, badges,
+  AI advice, history, and the recordings kept on that device (IndexedDB, latest 15) to download.
+- Admin dashboard: users with tier, credits, sessions, time, scores, sales, payments; change tier, add or remove
+  credits, mark ⭐ talented users, notes; tier limits; pre-record switch; revenue.
+
 ### Admin password
 ```bash
 npx wrangler secret put ADMIN_PASSWORD

@@ -3,6 +3,8 @@
 //   We check the token's signature against Google's public keys, its audience (our client ID),
 //   issuer and expiry, then keep the user in D1 and set a signed, HttpOnly session cookie.
 // Config: GOOGLE_CLIENT_ID (var, public) and AUTH_SECRET (secret, signs the cookie).
+import { accountInfo, ensureTrial } from './billing.js';
+
 const COOKIE = 'pl_user';
 const MAX_AGE = 30 * 24 * 3600; // 30 days
 const enc = new TextEncoder();
@@ -100,6 +102,7 @@ export async function handleAuth(request, env, path) {
     return json({
       enabled: true, client_id: env.GOOGLE_CLIENT_ID,
       user: publicUser(u) || null,
+      account: u ? await accountInfo(env, u) : null,
       progress: u ? { stage: u.stage || 1, history: parseHistory(u.history) } : null,
     }, 200, u || !uid ? {} : { 'set-cookie': clearCookie });
   }
@@ -119,8 +122,9 @@ export async function handleAuth(request, env, path) {
     await env.DB.prepare(`INSERT INTO users (id, email, name, picture, created_at, last_login) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET email = excluded.email, name = excluded.name, picture = excluded.picture, last_login = excluded.last_login`)
       .bind(claims.sub, String(claims.email).slice(0, 200), String(claims.name || '').slice(0, 120), String(claims.picture || '').slice(0, 500), now, now).run();
+    await ensureTrial(env, claims.sub);
     const u = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(claims.sub).first();
-    return json({ user: publicUser(u), progress: { stage: u.stage || 1, history: parseHistory(u.history) } }, 200, { 'set-cookie': await makeCookie(env, claims.sub) });
+    return json({ user: publicUser(u), account: await accountInfo(env, u), progress: { stage: u.stage || 1, history: parseHistory(u.history) } }, 200, { 'set-cookie': await makeCookie(env, claims.sub) });
   }
 
   if (path === '/api/profile') {

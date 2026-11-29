@@ -46,6 +46,12 @@
       <img id="accPic" alt="" width="36" height="36" referrerpolicy="no-referrer">
       <div class="acc-text"><b id="accName"></b><small id="accEmail"></small></div>
       <button type="button" class="ghost small" id="signOut">ออกจากระบบ</button>
+      <div class="acc-row">
+        <span class="acc-credits" id="accCredits"></span>
+        <button type="button" class="ghost small" id="openDash">📊 แดชบอร์ด</button>
+        <button type="button" class="ghost small" id="openBuy" hidden>💳 เติมเครดิต</button>
+        <button type="button" class="ghost small" id="openAdmin" hidden>⚙️ หลังบ้าน</button>
+      </div>
     </div>
   </header>
 
@@ -314,6 +320,7 @@
         <p id="sfMsg"></p>
       </div>
       <div class="cheer" id="cheer" hidden role="status"></div>
+      <div class="biggift" id="bigGift" hidden aria-hidden="true"><span class="bg-ico" id="bgIco">🦁</span><b id="bgText"></b></div>
       <div class="fx" id="fx" aria-hidden="true"></div>
 
       <div class="ready" id="ready">
@@ -365,6 +372,16 @@
   </div>
 </section>
 
+<!-- ============ MY DASHBOARD ============ -->
+<section id="dash" class="screen result" hidden>
+  <header class="res-head">
+    <div class="logo small"><img src="/brand/logo.png" alt="PromptLive" width="1000" height="169"><span class="logo-pulse" aria-hidden="true"></span></div>
+    <button type="button" class="ghost small" id="dashBack">← กลับ</button>
+  </header>
+  <h1 class="dash-title">แดชบอร์ดของฉัน</h1>
+  <div class="dash-body" id="dashBody"></div>
+</section>
+
 <!-- ============ RESULT ============ -->
 <section id="result" class="screen result" hidden>
   <header class="res-head">
@@ -402,6 +419,23 @@
     <p class="headline" id="featuresHead"></p>
     <ul class="mlist" id="featuresList"></ul>
     <p class="note">ดูจากคำที่ระบบได้ยิน ใช้เป็นเช็กลิสต์ ไม่ได้นำไปคิดคะแนน</p>
+  </section>
+
+  <section class="card" id="salesCard" hidden>
+    <h2>ยอดขายจากไลฟ์นี้</h2>
+    <p class="headline" id="salesHead"></p>
+    <ul class="sales-list" id="salesList"></ul>
+    <p class="note pre" id="salesNote"></p>
+  </section>
+
+  <section class="card" id="proCard" hidden>
+    <h2>เทคนิคมือโปรสำหรับรอบหน้า</h2>
+    <p class="note" id="proIntro"></p>
+    <ol class="fixes" id="proTips"></ol>
+    <div id="proMistakesWrap" hidden>
+      <p class="sub">ข้อผิดพลาดที่เจอรอบนี้</p>
+      <ul class="bullets" id="proMistakes"></ul>
+    </div>
   </section>
 
   <section class="card caps" id="capsCard" hidden>
@@ -465,6 +499,18 @@
 </section>
 
 <!-- ============ INSTALL CARD ============ -->
+<div class="install" id="buyModal" hidden role="dialog" aria-modal="true" aria-labelledby="buyTitle">
+  <div class="install-box">
+    <span class="shop-ico" aria-hidden="true">💳</span>
+    <b id="buyTitle">เติมเครดิต</b>
+    <p id="buyReason"></p>
+    <p class="note" id="buyBalance"></p>
+    <div class="packs" id="buyPacks"></div>
+    <p class="note" id="buyMsg"></p>
+    <button type="button" class="ghost" id="buyClose">ไว้ทีหลัง</button>
+  </div>
+</div>
+
 <div class="install" id="shopModal" hidden role="dialog" aria-modal="true" aria-labelledby="shopTitle">
   <div class="install-box">
     <span class="shop-ico" aria-hidden="true">🏪</span>

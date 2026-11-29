@@ -14,7 +14,7 @@
 <body>
 <main class="adm">
   <header class="adm-head">
-    <div class="logo small"><span class="logo-dot" aria-hidden="true"></span>PromptLive Admin</div>
+    <div class="adm-brand"><img src="/brand/logo.png" alt="PromptLive" width="1000" height="169"><span>Admin</span></div>
     <div class="adm-actions">
       <span class="muted" id="updated">กำลังโหลด...</span>
       <button type="button" class="ghost small" id="refresh">รีเฟรช</button>
@@ -34,6 +34,41 @@
       </div>
     </div>
     <div class="tiles" id="tiles"></div>
+  </section>
+
+  <section>
+    <div class="adm-row"><h2>ผู้ใช้และรายได้</h2><span class="muted" id="setupNote"></span></div>
+    <div class="tiles" id="bizTiles"></div>
+  </section>
+
+  <section class="card">
+    <div class="adm-row">
+      <h2>ผู้ใช้ทั้งหมด</h2>
+      <input id="userSearch" class="search" placeholder="ค้นหาชื่อ อีเมล หรือร้าน" autocomplete="off">
+    </div>
+    <p class="note">ระดับ: Admin ใช้ได้ไม่จำกัด · Creator และ Seller ใช้เครดิต (1 เครดิต = 1 นาที) ตามสิทธิ์ที่ตั้งด้านล่าง · ⭐ = ผู้มีแววที่แนะนำ</p>
+    <div class="tbl-wrap"><table id="usersTable"></table></div>
+  </section>
+
+  <section class="card" id="userPanel" hidden>
+    <div class="adm-row"><h2 id="upTitle">ผู้ใช้</h2><button type="button" class="ghost small" id="upClose">ปิด</button></div>
+    <div class="up-grid">
+      <div class="up-controls">
+        <div class="field"><label for="upRole">ระดับ</label><select id="upRole"><option value="seller">Seller</option><option value="creator">Creator</option><option value="admin">Admin (ไม่จำกัด)</option></select></div>
+        <div class="field"><label for="upCredits">เพิ่ม/ลดเครดิต (เช่น 10 หรือ -5)</label><input id="upCredits" inputmode="numeric" placeholder="0"></div>
+        <label class="switch"><input type="checkbox" id="upRec"> <span>⭐ แนะนำ: ผู้มีแววเป็นนักไลฟ์มืออาชีพ</span></label>
+        <div class="field"><label for="upNote">โน้ตของแอดมิน</label><textarea id="upNote" rows="2"></textarea></div>
+        <button type="button" class="cta" id="upSave">บันทึก</button>
+        <p class="note" id="upMsg" role="status"></p>
+      </div>
+      <dl class="up-stats" id="upStats"></dl>
+    </div>
+    <h3>การซ้อมและไลฟ์</h3>
+    <div class="tbl-wrap"><table id="upSessions"></table></div>
+    <div class="grid-2">
+      <div><h3>เครดิต</h3><div class="tbl-wrap"><table id="upLedger"></table></div></div>
+      <div><h3>การชำระเงิน</h3><div class="tbl-wrap"><table id="upPayments"></table></div></div>
+    </div>
   </section>
 
   <section class="card budget-card">
@@ -74,6 +109,32 @@
         <p class="note" id="saveNote" role="status"></p>
       </form>
     </section>
+    <section class="card">
+      <h2>เครดิตและสิทธิ์ของแต่ละระดับ</h2>
+      <form id="tierForm" class="settings">
+        <label class="switch"><input type="checkbox" id="t_prerecord"> <span>เปิดฟังก์ชัน “ไลฟ์จริง (อัดล่วงหน้า)” ให้ผู้ใช้</span></label>
+        <div class="field"><label for="t_trial">เครดิตฟรีเมื่อสมัคร</label><input id="t_trial" inputmode="numeric"></div>
+        <div class="field"><label for="t_price">ราคาต่อเครดิต (บาท) · 1 เครดิต = 1 นาที</label><input id="t_price" inputmode="numeric"></div>
+        <div class="tbl-wrap"><table class="tier-table">
+          <thead><tr><th>ระดับ</th><th>ซ้อมได้นานสุด</th><th>ไลฟ์จริง</th><th>ครั้งต่อวัน (0 = ไม่จำกัด)</th></tr></thead>
+          <tbody>
+            <tr><td>Creator</td><td><select id="t_creator_max"></select></td><td><input type="checkbox" id="t_creator_pre"></td><td><input id="t_creator_daily" inputmode="numeric" size="4"></td></tr>
+            <tr><td>Seller</td><td><select id="t_seller_max"></select></td><td><input type="checkbox" id="t_seller_pre"></td><td><input id="t_seller_daily" inputmode="numeric" size="4"></td></tr>
+          </tbody>
+        </table></div>
+        <p class="note">ทุกระดับเลือกความยากได้เอง (ยิ่งยาก ผู้ชมยิ่งหิน ได้คะแนนดียากขึ้น) · Admin ไม่มีข้อจำกัด</p>
+        <button type="submit" class="cta">บันทึก</button>
+        <p class="note" id="tierNote" role="status"></p>
+      </form>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>การชำระเงินล่าสุด</h2>
+    <div class="tbl-wrap"><table id="paymentsTable"></table></div>
+  </section>
+
+  <div class="grid-2">
     <section class="card">
       <h2>ประมาณค่า AI ต่อการซ้อม 15 นาที</h2>
       <p class="note" id="estNote"></p>

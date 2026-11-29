@@ -3,6 +3,7 @@
 // what the host says, coaching hints and the final report; otherwise an offline engine takes over.
 import { CATEGORIES, GENERIC_QUESTIONS, CHAT, NAMES, HANDLES, MOVES, FILLERS, RULES, RIVAL_PLATFORMS } from './data.js';
 import { CATALOG, TECHNIQUES } from './catalog.js';
+import { PRO_TIPS, MISTAKES, fillTip } from './protips.js';
 import { LENGTHS, CHALLENGES, STATUSES, challengesFor, missionCount, statusOf, nextStatus, pickMissions, sfx, sfxInit, setMuted, confetti, balloons, PRAISE, NUDGE, toughQuestions } from './game.js';
 
 let PHOTO_CREDITS = {};
@@ -254,11 +255,15 @@ function initHome() {
     }
     saveSettings(); renderHome();
   });
-  $$('[data-mode]').forEach((b) => b.addEventListener('click', () => { settings.mode = b.dataset.mode; saveSettings(); renderHome(); }));
+  $$('[data-mode]').forEach((b) => b.addEventListener('click', () => {
+    if (b.dataset.mode === 'live' && account?.perms && !account.perms.prerecord) { toastHome('ไลฟ์จริง (อัดล่วงหน้า) ปิดอยู่ในตอนนี้'); return; }
+    settings.mode = b.dataset.mode; saveSettings(); renderHome();
+  }));
   $$('.chips[data-key]').forEach((group) => group.addEventListener('click', (e) => {
     const c = e.target.closest('.chip');
     if (!c) return;
     const key = group.dataset.key;
+    if (c.dataset.locked) { toastHome(`ระดับของคุณซ้อมได้สูงสุด ${minLabel(account?.perms?.max_minutes || 60)} ต่อครั้ง (แอดมินตั้งค่าได้)`); return; }
     settings[key] = key === 'minutes' ? Number(c.dataset.value) : c.dataset.value;
     saveSettings(); renderHome();
   }));
@@ -536,10 +541,14 @@ function loadImageFile(file, i, extra = false) {
 
 function renderDurations() {
   const dur = $('#durChips');
+  const maxMin = account?.perms && !account.perms.unlimited ? account.perms.max_minutes : 60;
   dur.replaceChildren(...LENGTHS.map((m) => {
-    const b = el('button', 'chip', m === CONFIG.demoMinutes ? `ทดลอง ${m} นาที` : minLabel(m));
+    const label = m === CONFIG.demoMinutes ? `ทดลอง ${m} นาที` : minLabel(m);
+    const locked = m > maxMin;
+    const b = el('button', `chip${locked ? ' locked' : ''}`, locked ? `🔒 ${label}` : label);
     b.type = 'button';
     b.dataset.value = String(m);
+    if (locked) b.dataset.locked = '1';
     return b;
   }));
   const ch = CHALLENGES.filter((c) => challengesFor(settings.minutes, settings.difficulty).includes(c.id)).map((c) => c.label);
@@ -717,7 +726,7 @@ function openBrief() {
 
 /* ---------------- screens ---------------- */
 function showScreen(id) {
-  ['signin', 'home', 'brief', 'studio', 'result'].forEach((s) => ($('#' + s).hidden = s !== id));
+  ['signin', 'home', 'brief', 'studio', 'result', 'dash'].forEach((s) => ($('#' + s).hidden = s !== id));
   document.body.classList.toggle('in-studio', id === 'studio');
   window.scrollTo(0, 0);
 }
@@ -1038,9 +1047,30 @@ function goodMoment(t, why) {
   if (t - S.praiseAt >= 14 && Math.random() < 0.6) { S.praiseAt = t; cheer(pick(Math.random() < 0.65 ? (PRAISE[why] || PRAISE.any) : PRAISE.any)); }
   const n = 3 + (comboOn ? Math.min(12, S.combo) : 2);
   for (let i = 0; i < n; i++) setTimeout(spawnHeart, i * 80);
-  if (comboOn && S.combo % 10 === 0) { sfx.combo(); confetti($('#fx'), 30); maybeSuperfan(t, why, true); }
+  if (comboOn && S.combo % 10 === 0) { sfx.combo(); confetti($('#fx'), 30); maybeSuperfan(t, why, true); bigGift(Math.min(6, 1 + S.combo / 10), t); }
   else if (comboOn && S.combo % 5 === 0) sfx.combo();
   else sfx.chime();
+}
+
+// Big TikTok-style gift stickers when the host performs well (bigger gifts for better moments).
+const BIG_GIFTS = [['🌹', 'กุหลาบ', 1], ['🍦', 'ไอศกรีม', 5], ['🦄', 'ยูนิคอร์น', 30], ['🦁', 'สิงโต', 100], ['🚀', 'จรวด', 300], ['🏰', 'ปราสาท', 500], ['🌌', 'จักรวาล', 1000]];
+function bigGift(tier, t) {
+  if (!rehearsal() || !S.running || t - S.bigGiftAt < 18) return;
+  S.bigGiftAt = t;
+  const [ico, label, value] = BIG_GIFTS[clamp(tier, 0, BIG_GIFTS.length - 1)];
+  const name = randomName().display;
+  const g = $('#bigGift');
+  $('#bgIco').textContent = ico;
+  $('#bgText').textContent = `${name} ส่ง${label}ให้คุณ!`;
+  g.hidden = false;
+  g.classList.remove('show'); void g.offsetWidth; g.classList.add('show');
+  clearTimeout(S.bigGiftT);
+  S.bigGiftT = setTimeout(() => (g.hidden = true), 3000);
+  sfx.combo();
+  for (let i = 0; i < 8; i++) setTimeout(spawnHeart, i * 60);
+  S.gifts += value;
+  S.engagement += 3;
+  S.bigGifts.push({ ico, label, by: name, t });
 }
 
 function renderCombo() {
@@ -1455,13 +1485,34 @@ function showHint(text, source) {
   const t = elapsed();
   if (text === S.lastHint && t - S.lastHintAt < 60) return;
   S.lastHint = text; S.lastHintAt = t; S.hintUntil = t + 12;
-  $('#hintSrc').textContent = source === 'ai' ? `AI ${fmtTime(t)}` : source === 'rule' ? `กฎ ${fmtTime(t)}` : `โค้ช ${fmtTime(t)}`;
+  $('#hintSrc').textContent = source === 'ai' ? `AI ${fmtTime(t)}` : source === 'rule' ? `กฎ ${fmtTime(t)}` : source === 'pro' ? `มือโปร ${fmtTime(t)}` : `โค้ช ${fmtTime(t)}`;
   $('#hintBox').classList.remove('old');
   S.hints.push({ t, text, source });
   $('#hintText').textContent = text;
   const box = $('#hintBox');
   box.hidden = false;
   box.style.animation = 'none'; void box.offsetWidth; box.style.animation = '';
+}
+
+// A professional technique that fits the moment, when no other tip is showing (one per ~75 s).
+function proTipTick(t) {
+  if (!rehearsal() || t < 8 || t < S.hintUntil + 3 || t - (S.proAt ?? -99) < 75) return;
+  if (!S.proUsed) S.proUsed = new Set();
+  const left = S.limit - t;
+  const free = (when) => PRO_TIPS.filter((x) => x.when === when && !S.proUsed.has(x.key));
+  let pool;
+  if (t < 30) pool = free('opening');
+  else if (left <= 90) pool = free('closing');
+  else if (S.viewersTrend < -0.1) pool = free('drop');
+  else if (t > 150 && !S.purchases) pool = free('nobuy');
+  else if (t > 170 && t - (S.recapAt ?? 0) > 200) { pool = PRO_TIPS.filter((x) => x.when === 'recap'); S.recapAt = t; }
+  else pool = [...free('pitch'), ...free('offer'), ...free('any')];
+  const tip = pool?.length ? pick(pool) : null;
+  if (!tip) return;
+  S.proAt = t;
+  if (tip.when !== 'recap') S.proUsed.add(tip.key);
+  const p = pinned();
+  showHint(`💡 ${tip.title} — “${fillTip(tip.line, { name: shortName(p), price: money(num(p?.price)), orig: money(num(p?.orig) || num(p?.price)) })}”`, 'pro');
 }
 
 function localHint(t) {
@@ -1601,7 +1652,38 @@ function countdown() {
   });
 }
 
+// Reserve the session (and its credits) before the countdown. False = do not start.
+async function reserveSession() {
+  S.sessionId = crypto.randomUUID ? crypto.randomUUID() : `s${Date.now()}${Math.random().toString(36).slice(2, 10)}`;
+  let r, j = {};
+  try {
+    r = await fetch('/api/session/start', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: S.sessionId, mode: settings.mode, minutes: settings.minutes, skin: settings.skin, category: settings.category,
+        difficulty: settings.difficulty, device: isPhone() ? 'phone' : 'desktop', installed: isStandalone(), ai: aiOn() }),
+    });
+    j = await r.json().catch(() => ({}));
+  } catch { return !authOn; } // offline: practise without an account only
+  if (r.ok && j.ok) {
+    S.liveMinutes = rehearsal() ? null : j.minutes;
+    if (account && j.credits != null) { account.credits = j.credits; renderAccount(); }
+    if (!j.unlimited && j.reserved) toastHome(`ใช้ ${j.reserved} เครดิต (เหลือ ${j.credits}) · นาทีที่ไม่ได้ใช้จะคืนให้ตอนจบ`);
+    return true;
+  }
+  if (j.error === 'no_credits') openBuy(`ต้องมีอย่างน้อย ${j.need} เครดิต (ตอนนี้มี ${j.credits}) · 1 เครดิต = 1 นาที`);
+  else if (j.error === 'too_long') toastHome(`ระดับของคุณซ้อมได้สูงสุด ${minLabel(j.max_minutes)} ต่อครั้ง`);
+  else if (j.error === 'prerecord_off') toastHome('ไลฟ์จริง (อัดล่วงหน้า) ปิดอยู่ในตอนนี้');
+  else if (j.error === 'daily_limit') toastHome(`วันนี้ซ้อมครบ ${j.daily_sessions} ครั้งแล้ว พรุ่งนี้มาต่อนะ`);
+  else if (j.error === 'signed_out') toastHome('กรุณาเข้าสู่ระบบอีกครั้ง');
+  else toastHome('เริ่มไลฟ์ไม่ได้ ลองอีกครั้ง');
+  return false;
+}
+
 async function go() {
+  $('#goBtn').disabled = true;
+  const ok = await reserveSession();
+  $('#goBtn').disabled = false;
+  if (!ok) { $('#cancelBtn').click(); return; }
   $('#ready').hidden = true;
   sfxInit();
   initAudio();
@@ -1632,16 +1714,12 @@ function beginSession() {
     engagement: 0, heartsCount: 0, combo: 0, maxCombo: 0, lastGoodAt: -99, lastGoodFx: -99,
     superfans: 0, superfanAt: -99, vipAt: -99, lastBuyFx: -99, toughAnswered: 0, toughMissUntil: -1, tough: null,
     cheerQ: [], cheerBusy: false, praiseAt: -99, milestones: { viewers: 0, orders: 0 },
+    sales: { items: 0, thb: 0, by: {} }, bigGifts: [], bigGiftAt: -99,
   });
   setMuted(!settings.sfx || !rehearsal());
   if (hasFeature('tough')) S.tough = { queue: toughQuestions(infoOf(pinned()), money(num(pinned()?.price))), next: 25, cur: null };
-  S.limit = (rehearsal() ? settings.minutes : CONFIG.liveMaxMinutes) * 60;
+  S.limit = (rehearsal() ? settings.minutes : (S.liveMinutes || CONFIG.liveMaxMinutes)) * 60;
   S.viewers = rehearsal() ? DIFF[settings.difficulty].start : 0;
-  S.sessionId = crypto.randomUUID ? crypto.randomUUID() : `s${Date.now()}${Math.random().toString(36).slice(2, 10)}`;
-  reportSession({
-    phase: 'start', mode: settings.mode, skin: settings.skin, category: settings.category, difficulty: settings.difficulty,
-    minutes: rehearsal() ? settings.minutes : CONFIG.liveMaxMinutes, device: isPhone() ? 'phone' : 'desktop', installed: isStandalone(), ai: aiOn(),
-  });
   if (settings.record) startRecording();
   navigator.wakeLock?.request('screen').then((w) => (S.wake = w)).catch(() => {});
   S.timerId = setInterval(tick, 100);
@@ -1682,10 +1760,12 @@ function onSecond(t) {
     audienceActions(t);
     updateSpecials(t);
     toughTick(t);
+    if (S.P > 0.75 && S.goodStreak >= 15 && t > 40 && t - S.bigGiftAt > 45) bigGift(S.P > 0.88 ? 4 : S.P > 0.8 ? 3 : 2, t);
     if (S.combo && (silenceRun() >= 6 || t - S.lastGoodAt > 30)) { S.combo = 0; renderCombo(); }
     maybeSuperfan(t, null, false);
     updateMissions(t);
     localHint(t);
+    proTipTick(t);
     if (t > S.hintUntil) $('#hintBox').classList.add('old'); // last feedback stays visible, dimmed
     updateStage(t);
     if (S.tick % 50 === 0) renderChecks();
@@ -1785,6 +1865,13 @@ function addPurchase() {
   if (hasFeature('vip') && S.P > 0.68 && t - S.vipAt > 60 && Math.random() < 0.15) qty = 5;
   S.purchases += qty;
   if (S.flash?.active) S.flash.sold += qty;
+  // sales in baht at the price shown right now (flash price during a flash sale)
+  const pp = pinned();
+  const unit = S.flash?.active && S.flash.type === 'flash' ? S.flash.price : num(pp?.price);
+  S.sales.items += qty;
+  S.sales.thb += qty * unit;
+  const row = S.sales.by[pp?.name || 'สินค้า'] || (S.sales.by[pp?.name || 'สินค้า'] = { qty: 0, thb: 0 });
+  row.qty += qty; row.thb += qty * unit;
   const name = randomName().display;
   if (qty > 1) { S.vipAt = t; popup('💎', `ลูกค้า VIP · ${name}`, `สั่งทีเดียว ${qty} ชิ้น!`); }
   else {
@@ -2027,6 +2114,7 @@ function updateSpecials(t) {
       sp.active = false;
       S.lastSpecialEnd = t;
       S.specials.push({ type: sp.type, success: !!sp.success, sold: sp.sold, target: sp.target, start: sp.start });
+      if (sp.type === 'flash' && sp.success) bigGift(4, t);
       $('#specialBox').hidden = true;
       showToast(sp.type === 'flash'
         ? (sp.success ? `⚡ แฟลชเซลสำเร็จ! ขายได้ ${sp.sold} ชิ้น` : `แฟลชเซลจบ ขายได้ ${sp.sold}/${sp.target}`)
@@ -2179,11 +2267,17 @@ async function endSession() {
   }
   const result = computeScore(metrics, ai);
   S.missionResult = rehearsal() ? finalizeMissions(result, metrics) : null;
+  const weakest = [...result.crit].filter((c) => c.score != null).sort((a, b) => a.score - b.score)[0];
   reportSession({
     phase: 'end', duration_sec: metrics.D, score: result.overall, score_source: result.source, peak_viewers: metrics.viewers.peak,
     purchases: metrics.purchases, questions: metrics.asked, answered: metrics.answered, violations: metrics.violations.length, suspended: !!metrics.suspended,
     stt: metrics.srOK ? S.stt : 'none',
+    items: S.sales?.items || 0, sales_thb: Math.round(S.sales?.thb || 0),
+    missions_done: S.missionResult?.doneN ?? null, missions_total: S.missionResult?.total ?? null,
+    advice: { headline: ai?.summary || '', fixes: fixesFor(result, ai).map((f) => f.title), strengths: ai?.strengths || [], weakest: weakest?.name || '', product: pinned()?.name || '' },
   });
+  if (blob) saveRecording(blob, result, metrics);
+  setTimeout(refreshAccount, 1500);
   saveHistory(result);
   renderResult(result, metrics, ai, blob);
   $('#processing').hidden = true;
@@ -2359,7 +2453,7 @@ function gradeOf(n) {
 function saveHistory(r) {
   const hist = store.get('pl.history', []);
   S.prev = [...hist].reverse().find((h) => h.mode === settings.mode) || null;
-  hist.push({ ts: Date.now(), mode: settings.mode, overall: r.overall, dur: r.duration, min: rehearsal() ? settings.minutes : null, missions: S.missionResult?.doneN ?? null });
+  hist.push({ ts: Date.now(), mode: settings.mode, overall: r.overall, dur: r.duration, min: rehearsal() ? settings.minutes : null, missions: S.missionResult?.doneN ?? null, items: S.sales?.items || 0, sales: Math.round(S.sales?.thb || 0) });
   store.set('pl.history', hist.slice(-60));
   pushProgress();
 }
@@ -2384,6 +2478,8 @@ function renderResult(r, m, ai, blob) {
         : r.overall >= 30 ? 'ยังต้องฝึกพื้นฐานการขาย ดู 3 ข้อด้านล่างก่อน'
           : 'เพิ่งเริ่มต้น ลองพูดต่อเนื่องและบอกราคาให้ชัดก่อน';
   renderMissionResult();
+  renderSales(m);
+  renderProTips(r, m);
   renderFeatures(m);
   $('#deltaText').textContent = S.prev
     ? (r.overall - S.prev.overall >= 0 ? `ดีขึ้น +${r.overall - S.prev.overall} จากครั้งก่อน` : `ลดลง ${r.overall - S.prev.overall} จากครั้งก่อน`)
@@ -2425,9 +2521,7 @@ function renderResult(r, m, ai, blob) {
   const fl = $('#fixList');
   fl.replaceChildren();
   const p = products()[0] || { name: 'สินค้า', price: 0, orig: 0 };
-  const fixes = ai?.fixes?.length ? ai.fixes : [...r.crit].filter((c) => c.score == null || c.score < 8)
-    .sort((a, b) => ((a.score ?? 0) / 10 * a.weight - a.weight) - ((b.score ?? 0) / 10 * b.weight - b.weight)).slice(0, 3)
-    .map((c) => ({ title: LOCAL_FIX[c.key][0], why: c.reason, say_this: LOCAL_FIX[c.key][1](p) }));
+  const fixes = fixesFor(r, ai, p);
   if (!fixes.length) fl.append(el('li', null, 'ทุกด้านอยู่ในเกณฑ์ดีมาก ลองความยากระดับ “ยาก” ในรอบหน้า'));
   fixes.slice(0, 3).forEach((f) => {
     const li = el('li');
@@ -2514,6 +2608,66 @@ function renderFeatures(m) {
     li.append(el('span', null, x.said ? '✅' : '⬜'), document.createTextNode(` ${x.point}`), el('small', null, ` · ${x.product}`));
     return li;
   }));
+}
+
+function fixesFor(r, ai, p = products()[0] || { name: 'สินค้า', price: 0, orig: 0 }) {
+  return ai?.fixes?.length ? ai.fixes : [...r.crit].filter((c) => c.score == null || c.score < 8)
+    .sort((a, b) => ((a.score ?? 0) / 10 * a.weight - a.weight) - ((b.score ?? 0) / 10 * b.weight - b.weight)).slice(0, 3)
+    .map((c) => ({ title: LOCAL_FIX[c.key][0], why: c.reason, say_this: LOCAL_FIX[c.key][1](p) }));
+}
+
+// How much the host sold in this rehearsal (simulated viewers, real prices).
+function renderSales(m) {
+  const card = $('#salesCard');
+  card.hidden = !rehearsal();
+  if (!rehearsal()) return;
+  const sl = S.sales || { items: 0, thb: 0, by: {} };
+  const mins = Math.max(1, (m.D || 60) / 60);
+  $('#salesHead').textContent = sl.items ? `ขายได้ ${num(sl.items).toLocaleString()} ชิ้น · ฿${money(Math.round(sl.thb))}` : 'ยังไม่มีคนซื้อในรอบนี้';
+  const rows = Object.entries(sl.by).sort((a, b) => b[1].thb - a[1].thb).map(([n, v]) => {
+    const li = el('li');
+    li.append(el('b', null, n), el('span', null, `${v.qty} ชิ้น · ฿${money(Math.round(v.thb))}`));
+    return li;
+  });
+  $('#salesList').replaceChildren(...rows);
+  const gifts = S.bigGifts || [];
+  const extra = [
+    `เฉลี่ย ฿${money(Math.round(sl.thb / mins))} ต่อนาที · ผู้ชมสูงสุด ${S.peakViewers || 0} คน · อัตราซื้อ ${S.peakViewers ? Math.round((sl.items / S.peakViewers) * 100) : 0}%`,
+    `ของขวัญที่ได้: ${S.gifts || 0} เหรียญ${gifts.length ? ` · สติกเกอร์ใหญ่ ${gifts.map((g) => g.ico).join(' ')}` : ''} · คอมโบหัวใจสูงสุด x${S.maxCombo || 0}`,
+  ];
+  $('#salesNote').textContent = sl.items ? extra.join('\n') : `${extra[1]}\nลองบอกราคาให้ชัด แล้วชวนกดตะกร้าทุก 2-3 นาที`;
+}
+
+function renderProTips(r, m) {
+  const card = $('#proCard');
+  const weak = [...r.crit].filter((c) => c.score != null).sort((a, b) => a.score / 10 - b.score / 10)[0];
+  const areas = [...r.crit].filter((c) => c.score != null).sort((a, b) => (a.score - b.score)).slice(0, 3).map((c) => c.key);
+  const used = new Set();
+  const tips = [];
+  for (const a of areas) {
+    const t = PRO_TIPS.find((x) => x.area === a && !used.has(x.key));
+    if (t) { used.add(t.key); tips.push(t); }
+  }
+  if (tips.length < 3) PRO_TIPS.filter((x) => !used.has(x.key) && ['cycle3', 'recap', 'ladder'].includes(x.key)).slice(0, 3 - tips.length).forEach((x) => tips.push(x));
+  const p = pinned() || products()[0];
+  const vals = { name: shortName(p), price: money(num(p?.price)), orig: money(num(p?.orig) || num(p?.price)) };
+  $('#proTips').replaceChildren(...tips.map((x) => {
+    const li = el('li');
+    li.append(el('b', null, x.title), el('p', null, x.how), el('blockquote', 'say', `ลองพูด: “${fillTip(x.line, vals)}”`));
+    return li;
+  }));
+  const seen = [];
+  if (m.s10 > 0 || m.first > 5) seen.push('deadair');
+  if (!m.moves.demo) seen.push('nodemo');
+  if ((m.moves.price || 0) <= 1 && m.D > 150) seen.push('priceonce');
+  if (m.violations.some((v) => ['medical', 'absolute', 'result'].includes(v.rule))) seen.push('overclaim');
+  if (m.asked >= 2 && m.answered < m.asked / 2) seen.push('ignorechat');
+  if (m.violations.some((v) => v.rule === 'offplatform')) seen.push('offplatform');
+  const mist = MISTAKES.filter((x) => seen.includes(x.key));
+  $('#proMistakes').replaceChildren(...mist.map((x) => { const li = el('li'); li.append(el('b', null, `⚠️ ${x.title}`), el('span', null, ` → ${x.fix}`)); return li; }));
+  $('#proMistakesWrap').hidden = !mist.length;
+  $('#proIntro').textContent = weak ? `เลือกจากด้านที่ได้คะแนนน้อยสุด (${weak.name}) — เทคนิคที่นักไลฟ์มืออาชีพใช้จริง` : 'เทคนิคที่นักไลฟ์มืออาชีพใช้จริง';
+  card.hidden = false;
 }
 
 function renderMissionResult() {
@@ -2667,6 +2821,11 @@ let gsiClientId = '';
 
 async function initAuth() {
   $('#signOut').addEventListener('click', signOut);
+  $('#openBuy').addEventListener('click', () => openBuy());
+  $('#openDash').addEventListener('click', openDashboard);
+  $('#openAdmin').addEventListener('click', () => { location.href = '/admin/'; });
+  $('#dashBack').addEventListener('click', () => { showScreen('home'); renderHome(); });
+  $('#buyClose').addEventListener('click', () => ($('#buyModal').hidden = true));
   let j = null;
   try { const r = await fetch('/api/me', { cache: 'no-store' }); j = r.ok ? await r.json() : null; } catch { j = null; }
   if (!j || !j.enabled) {
@@ -2676,7 +2835,7 @@ async function initAuth() {
   }
   authOn = true;
   gsiClientId = j.client_id;
-  if (j.user) { setAccount(j.user, j.progress); if (!account.shop && !store.get('pl.shop', '')) askShopName(); return; }
+  if (j.user) { setAccount(j.user, j.progress, j.account); if (!account.shop && !store.get('pl.shop', '')) askShopName(); checkPaidReturn(); return; }
   $('#installCard').hidden = true;
   showScreen('signin');
   loadGsi(j.client_id);
@@ -2706,7 +2865,7 @@ async function onGoogleCredential(resp) {
     const r = await fetch('/api/auth/google', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ credential: resp.credential }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.user) throw new Error(j.error || 'failed');
-    setAccount(j.user, j.progress);
+    setAccount(j.user, j.progress, j.account);
     showScreen('home');
     renderHome();
     toastHome(`ยินดีต้อนรับ ${j.user.name || ''} 👋`);
@@ -2749,9 +2908,28 @@ function askShopName(then) {
   $('#shopInput').onkeydown = (e) => { if (e.key === 'Enter') save(); };
 }
 
-function setAccount(user, progress) {
-  account = user;
+function renderAccount() {
+  if (!account) return;
+  const unlimited = account.perms?.unlimited;
+  $('#accCredits').textContent = !account.perms ? '' : unlimited ? '👑 แอดมิน · ไม่จำกัด' : `💳 ${account.credits ?? 0} เครดิต · ${account.role === 'creator' ? 'Creator' : 'Seller'}${account.recommended ? ' · ⭐ ทีมงานแนะนำ' : ''}`;
+  $('#openBuy').hidden = !account.perms || unlimited;
+  $('#openAdmin').hidden = !unlimited;
+  renderDurations();
+  $('#modeLive').classList.toggle('locked', account.perms ? !account.perms.prerecord : false);
+}
+
+async function refreshAccount() {
+  if (!authOn || !account) return;
+  try {
+    const j = await (await fetch('/api/me', { cache: 'no-store' })).json();
+    if (j.account) { Object.assign(account, j.account); renderAccount(); }
+  } catch { /* offline */ }
+}
+
+function setAccount(user, progress, acct) {
+  account = { ...user, ...(acct || {}) };
   $('#account').hidden = false;
+  renderAccount();
   $('#accName').textContent = user.name || user.email;
   $('#accEmail').textContent = user.email;
   $('#accPic').src = user.picture || '/icons/icon-192.png';
@@ -2789,6 +2967,213 @@ async function signOut() {
   showScreen('signin');
   $('#signinMsg').textContent = 'ออกจากระบบแล้ว';
   loadGsi(gsiClientId);
+}
+
+/* ---------------- credits: buy with Stripe ---------------- */
+function openBuy(reason) {
+  if (!account?.pricing) { toastHome('เข้าสู่ระบบก่อนเติมเครดิต'); return; }
+  const p = account.pricing;
+  $('#buyReason').textContent = reason || `1 เครดิต = ซ้อม 1 นาที · เครดิตละ ${p.credit_thb} บาท`;
+  $('#buyBalance').textContent = `ตอนนี้มี ${account.credits ?? 0} เครดิต`;
+  $('#buyPacks').replaceChildren(...p.packs.map((n) => {
+    const b = el('button', 'pack');
+    b.type = 'button';
+    b.append(el('b', null, `${n} เครดิต`), el('span', null, `฿${money(n * p.credit_thb)}`), el('small', null, `ซ้อมได้ ${minLabel(n)}`));
+    b.addEventListener('click', () => checkout(n, b));
+    return b;
+  }));
+  $('#buyMsg').textContent = p.stripe ? 'ชำระผ่าน Stripe (บัตรเครดิต/เดบิต หรือพร้อมเพย์ ถ้าเปิดไว้)' : 'ระบบชำระเงินยังไม่เปิด ติดต่อแอดมินเพื่อเติมเครดิต';
+  $('#buyModal').hidden = false;
+}
+
+async function checkout(n, btn) {
+  btn.disabled = true;
+  $('#buyMsg').textContent = 'กำลังไปหน้าชำระเงิน...';
+  try {
+    const r = await fetch('/api/credits/checkout', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ credits: n }) });
+    const j = await r.json();
+    if (j.url) { location.href = j.url; return; }
+    $('#buyMsg').textContent = j.error === 'stripe_off' ? 'ระบบชำระเงินยังไม่เปิด ติดต่อแอดมิน' : 'สร้างรายการชำระเงินไม่สำเร็จ ลองอีกครั้ง';
+  } catch { $('#buyMsg').textContent = 'เชื่อมต่อไม่ได้ ตรวจอินเทอร์เน็ต'; }
+  btn.disabled = false;
+}
+
+// Back from Stripe: ?paid=cs_... (or ?paid=cancel)
+async function checkPaidReturn() {
+  const q = new URLSearchParams(location.search).get('paid');
+  if (!q) return;
+  history.replaceState(null, '', location.pathname);
+  if (q === 'cancel') { toastHome('ยกเลิกการชำระเงินแล้ว'); return; }
+  try {
+    const r = await fetch('/api/credits/confirm', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session_id: q }) });
+    const j = await r.json();
+    if (j.paid) { account.credits = j.credits; renderAccount(); toastHome(`เติมเครดิตสำเร็จ! ตอนนี้มี ${j.credits} เครดิต 🎉`); sfxInit(); sfx.bell(); confetti($('#fxPage'), 80); }
+    else toastHome('กำลังรอยืนยันการชำระเงิน เครดิตจะเข้าเมื่อชำระสำเร็จ');
+  } catch { toastHome('ตรวจสอบการชำระเงินไม่สำเร็จ ลองรีเฟรชหน้า'); }
+}
+
+/* ---------------- recordings kept on this device (IndexedDB) ---------------- */
+const REC_DB = 'promptlive-rec';
+const REC_KEEP = 15;
+function recDb() {
+  return new Promise((res, rej) => {
+    const rq = indexedDB.open(REC_DB, 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore('rec', { keyPath: 'id' });
+    rq.onsuccess = () => res(rq.result);
+    rq.onerror = () => rej(rq.error);
+  });
+}
+async function recTx(mode, fn) {
+  const db = await recDb();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('rec', mode);
+    const out = fn(tx.objectStore('rec'));
+    tx.oncomplete = () => res(out?.result ?? out);
+    tx.onerror = () => rej(tx.error);
+  });
+}
+async function saveRecording(blob, r, m) {
+  try {
+    await recTx('readwrite', (st) => st.put({
+      id: S.sessionId || String(Date.now()), ts: Date.now(), mode: settings.mode, minutes: Math.round((m.D || 0) / 60), score: r.overall,
+      product: pinned()?.name || '', type: blob.type, size: blob.size, blob,
+    }));
+    const all = (await recTx('readonly', (st) => st.getAll())).sort((a, b) => b.ts - a.ts);
+    for (const old of all.slice(REC_KEEP)) await recTx('readwrite', (st) => st.delete(old.id));
+  } catch { toastHome('เก็บวิดีโอไว้ในเครื่องไม่ได้ (พื้นที่เต็ม) ดาวน์โหลดจากหน้าสรุปผลแทนได้'); }
+}
+
+/* ---------------- my dashboard ---------------- */
+const BADGES = [
+  ['first', '🎬', 'ซ้อมครั้งแรก', (d) => d.count >= 1],
+  ['ten', '🔟', 'ซ้อมครบ 10 ครั้ง', (d) => d.count >= 10],
+  ['hour', '⏱️', 'ซ้อมรวม 60 นาที', (d) => d.secs >= 3600],
+  ['long', '🕐', 'ไลฟ์ยาว 1 ชั่วโมง', (d) => d.longest >= 55 * 60],
+  ['pro', '🔥', 'คะแนน 61+', (d) => d.best >= 61],
+  ['god', '👑', 'คะแนน 81+', (d) => d.best >= 81],
+  ['sell', '🛒', 'ขายรวม 100 ชิ้น', (d) => d.items >= 100],
+  ['mission', '🎯', 'ทำภารกิจครบในรอบเดียว', (d) => d.allMissions],
+  ['up', '📈', 'พัฒนาขึ้น 15+ คะแนน', (d) => d.improve >= 15],
+  ['star', '⭐', 'ทีมงานแนะนำ', (d) => d.recommended],
+];
+const LEDGER_LABEL = { trial: 'เครดิตทดลองฟรี', purchase: 'ซื้อเครดิต', session: 'ใช้ซ้อม/ไลฟ์', refund: 'คืนนาทีที่ไม่ได้ใช้', admin: 'ปรับโดยแอดมิน' };
+const fmtDate = (ms) => new Date(ms).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const fmtDur = (sec) => { const m = Math.round((sec || 0) / 60); return m >= 60 ? `${Math.floor(m / 60)} ชม. ${m % 60} นาที` : `${m} นาที`; };
+
+async function openDashboard() {
+  showScreen('dash');
+  $('#dashBody').replaceChildren(el('p', 'note', 'กำลังโหลด...'));
+  let data = null;
+  if (authOn && account) { try { const r = await fetch('/api/dashboard', { cache: 'no-store' }); if (r.ok) data = await r.json(); } catch { /* offline */ } }
+  // without an account (or offline): this device's history
+  const sessions = data ? data.sessions.map((s) => ({ ts: s.started_at, mode: s.mode, dur: s.duration_sec, score: s.score, min: s.minutes, items: s.items, sales: s.sales_thb, done: s.missions_done, total: s.missions_total, advice: s.advice }))
+    : store.get('pl.history', []).slice().reverse().map((h) => ({ ts: h.ts, mode: h.mode, dur: h.dur, score: h.overall, min: h.min, items: h.items, sales: h.sales, done: h.missions, total: null }));
+  renderDashboard(data, sessions);
+}
+
+function renderDashboard(data, sessions) {
+  const cards = [];
+  const card = (title, ...kids) => { const c = el('section', 'card'); c.append(el('h2', null, title), ...kids); cards.push(c); return c; };
+  const reh = sessions.filter((s) => s.mode === 'rehearsal' && s.score != null);
+  const scores = reh.slice().reverse().map((s) => s.score);
+  const d = {
+    count: sessions.length, secs: sessions.reduce((a, s) => a + (s.dur || 0), 0), longest: Math.max(0, ...sessions.map((s) => s.dur || 0)),
+    best: Math.max(0, ...scores), avg: scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 0,
+    items: sessions.reduce((a, s) => a + (s.items || 0), 0), sales: sessions.reduce((a, s) => a + (s.sales || 0), 0),
+    allMissions: sessions.some((s) => s.total && s.done === s.total), recommended: Boolean(data?.account?.recommended),
+    improve: scores.length >= 4 ? Math.round(avg(scores.slice(-3)) - avg(scores.slice(0, 3))) : 0,
+  };
+  // profile + status
+  const last = reh[0];
+  const st = last ? statusOf(last.score) : null;
+  const prof = el('div', 'dash-prof');
+  if (data?.user?.picture) { const im = el('img'); im.src = data.user.picture; im.alt = ''; im.referrerPolicy = 'no-referrer'; prof.append(im); }
+  const pt = el('div');
+  pt.append(el('b', null, data?.user?.name || 'นักไลฟ์'), el('small', null, [data?.user?.shop || settings.host, data?.account ? ({ admin: 'Admin', creator: 'Creator', seller: 'Seller' })[data.account.role] : ''].filter(Boolean).join(' · ')));
+  prof.append(pt);
+  card('โปรไฟล์', prof, st ? el('div', 'status-badge', `${st.ico} ${st.name}`) : el('p', 'note', 'ซ้อมครั้งแรกเพื่อรับสถานะ'), ...(d.recommended ? [el('p', 'rec-flag', '⭐ ทีมงานแนะนำ: คุณมีแววเป็นนักไลฟ์มืออาชีพ!')] : []));
+  // credits + payments
+  if (data?.account) {
+    const a = data.account;
+    const bal = el('div', 'dash-credits');
+    bal.append(el('b', null, a.perms?.unlimited ? 'ไม่จำกัด' : `${a.credits} เครดิต`), el('small', null, a.perms?.unlimited ? 'บัญชีแอดมิน' : `= ซ้อมได้ ${a.credits} นาที`));
+    const buy = el('button', 'cta', '💳 เติมเครดิต');
+    buy.type = 'button';
+    buy.hidden = Boolean(a.perms?.unlimited);
+    buy.addEventListener('click', () => openBuy());
+    const paid = data.payments.filter((p) => p.status === 'paid');
+    const led = el('ul', 'dash-list');
+    data.ledger.slice(0, 12).forEach((l) => { const li = el('li'); li.append(el('span', null, `${fmtDate(l.ts)} · ${LEDGER_LABEL[l.reason] || l.reason}`), el('b', l.delta > 0 ? 'plus' : 'minus', `${l.delta > 0 ? '+' : ''}${l.delta}`)); led.append(li); });
+    card('เครดิตและการชำระเงิน', bal, buy,
+      el('p', 'note', `จ่ายไปแล้วทั้งหมด ฿${money(paid.reduce((s, p) => s + p.amount_thb, 0))} (${paid.length} ครั้ง) · จำกัด ${minLabel(a.perms?.max_minutes || 60)} ต่อครั้ง${a.perms?.prerecord ? '' : ' · ไลฟ์จริงปิดอยู่'}`),
+      led);
+  }
+  // stats
+  const grid = el('dl', 'outcomes');
+  [['ซ้อม/ไลฟ์ทั้งหมด', `${d.count} ครั้ง`], ['เวลารวม', fmtDur(d.secs)], ['คะแนนเฉลี่ย', d.avg || '-'], ['คะแนนสูงสุด', d.best || '-'],
+    ['ขายได้รวม', `${d.items} ชิ้น`], ['ยอดขายรวม', `฿${money(d.sales)}`], ['พัฒนาการ', scores.length >= 4 ? `${d.improve >= 0 ? '+' : ''}${d.improve} คะแนน` : 'ซ้อมอีกนิด']]
+    .forEach(([k, v]) => { const w = el('div'); w.append(el('dt', null, k), el('dd', null, String(v))); grid.append(w); });
+  card('ผลงานของคุณ', grid, scoreChart(scores));
+  // badges
+  const bl = el('ul', 'badges');
+  BADGES.forEach(([, ico, label, test]) => { const li = el('li', test(d) ? 'on' : ''); li.append(el('span', null, ico), el('small', null, label)); bl.append(li); });
+  card(`เหรียญตรา ${BADGES.filter((b) => b[3](d)).length}/${BADGES.length}`, bl);
+  // AI advice
+  const adv = sessions.find((s) => s.advice && (s.advice.fixes?.length || s.advice.headline));
+  const weak = {};
+  sessions.forEach((s) => { if (s.advice?.weakest) weak[s.advice.weakest] = (weak[s.advice.weakest] || 0) + 1; });
+  const topWeak = Object.entries(weak).sort((a, b) => b[1] - a[1])[0];
+  const advKids = [];
+  if (adv?.advice?.headline) advKids.push(el('p', 'headline', adv.advice.headline));
+  if (adv?.advice?.fixes?.length) { const ol = el('ol', 'fixes'); adv.advice.fixes.forEach((f) => ol.append(el('li', null, f))); advKids.push(ol); }
+  if (topWeak) advKids.push(el('p', 'note', `ด้านที่ควรพัฒนาบ่อยที่สุด: ${topWeak[0]} (${topWeak[1]} ครั้ง)`));
+  if (!advKids.length) advKids.push(el('p', 'note', 'ซ้อมให้จบสักรอบ แล้วคำแนะนำจาก AI จะมาอยู่ตรงนี้'));
+  card('คำแนะนำจาก AI', ...advKids);
+  // sessions
+  const sl = el('ul', 'dash-list');
+  sessions.slice(0, 25).forEach((s) => {
+    const li = el('li');
+    const ss = s.score != null ? statusOf(s.score) : null;
+    li.append(el('span', null, `${fmtDate(s.ts)} · ${s.mode === 'live' ? 'ไลฟ์จริง' : 'ซ้อม'} ${fmtDur(s.dur)}${s.items ? ` · ขาย ${s.items} ชิ้น` : ''}${s.total ? ` · ภารกิจ ${s.done ?? 0}/${s.total}` : ''}`), el('b', null, s.score != null ? `${ss.ico} ${s.score}` : '-'));
+    sl.append(li);
+  });
+  card('ประวัติการซ้อม', sessions.length ? sl : el('p', 'note', 'ยังไม่มีประวัติ'));
+  // recordings on this device
+  const rc = card('วิดีโอในเครื่องนี้', el('p', 'note', 'วิดีโอซ้อมและไลฟ์จริงเก็บไว้ในเบราว์เซอร์ของเครื่องนี้ (ล่าสุด 15 รายการ) ดาวน์โหลดเก็บไว้ได้เลย'));
+  const rl = el('ul', 'dash-list rec-list');
+  rc.append(rl);
+  recTx('readonly', (st) => st.getAll()).then((list) => {
+    list.sort((a, b) => b.ts - a.ts);
+    if (!list.length) rl.append(el('li', 'muted', 'ยังไม่มีวิดีโอ (เปิด “บันทึกวิดีโอ” ก่อนเริ่มไลฟ์)'));
+    list.forEach((v) => {
+      const li = el('li');
+      const dl = el('button', 'ghost small', 'ดาวน์โหลด');
+      dl.type = 'button';
+      dl.addEventListener('click', () => {
+        const url = URL.createObjectURL(v.blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `promptlive-${new Date(v.ts).toISOString().slice(0, 16).replace(/[-:T]/g, '')}.${v.type.includes('mp4') ? 'mp4' : 'webm'}`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+      });
+      const del = el('button', 'ghost small', 'ลบ');
+      del.type = 'button';
+      del.addEventListener('click', async () => { await recTx('readwrite', (st) => st.delete(v.id)); li.remove(); });
+      li.append(el('span', null, `${fmtDate(v.ts)} · ${v.mode === 'live' ? 'ไลฟ์จริง' : 'ซ้อม'} ${v.minutes} นาที · ${v.score ?? '-'} คะแนน · ${(v.size / 1048576).toFixed(1)} MB`), dl, del);
+      rl.append(li);
+    });
+  }).catch(() => rl.append(el('li', 'muted', 'เบราว์เซอร์นี้เก็บวิดีโอไม่ได้')));
+  $('#dashBody').replaceChildren(...cards);
+}
+
+function scoreChart(scores) {
+  if (scores.length < 2) return el('p', 'note', 'ซ้อม 2 ครั้งขึ้นไปเพื่อดูกราฟพัฒนาการ');
+  const W = 320, H = 90, n = scores.length;
+  const pts = scores.map((v, i) => `${Math.round((i / (n - 1)) * (W - 10)) + 5},${Math.round(H - 5 - (v / 100) * (H - 10))}`).join(' ');
+  const wrap = el('div', 'spark');
+  wrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="กราฟคะแนน"><line x1="0" x2="${W}" y1="${H - 5 - 0.6 * (H - 10)}" y2="${H - 5 - 0.6 * (H - 10)}" stroke="currentColor" stroke-opacity=".15" stroke-dasharray="4 4"/><polyline points="${pts}"/></svg>`;
+  return wrap;
 }
 
 initHome();

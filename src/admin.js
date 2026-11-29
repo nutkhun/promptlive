@@ -1,3 +1,4 @@
+import { ROLES, addCredits } from './billing.js';
 // Admin dashboard back end: password login, settings, pricing and usage summaries.
 // The dashboard page itself lives in public/admin/ and is only served after login.
 
@@ -28,6 +29,15 @@ const defaults = (env) => ({
   daily_budget_usd: 20,
   live_interval_sec: 15,
   thb_rate: 33,
+  // credits and tiers (used when Google sign-in is on)
+  prerecord_enabled: true,
+  trial_credits: 2,
+  credit_price_thb: 6,
+  packs: [5, 10, 20, 30, 60],
+  tiers: {
+    creator: { max_minutes: 60, prerecord: true, daily_sessions: 0 },
+    seller: { max_minutes: 60, prerecord: true, daily_sessions: 0 },
+  },
 });
 
 let settingsCache = null;
@@ -126,6 +136,14 @@ export async function handleAdmin(request, env, url) {
   if (path.startsWith('/api/admin/')) {
     if (!authed) return json({ error: 'unauthorized' }, 401);
     if (path === '/api/admin/summary' && request.method === 'GET') return json(await summary(env));
+    if (path === '/api/admin/users' && request.method === 'GET') return json(await listUsers(env, url.searchParams.get('q') || ''));
+    if (path === '/api/admin/user' && request.method === 'GET') return json(await userDetail(env, url.searchParams.get('id') || ''));
+    if (path === '/api/admin/user' && request.method === 'POST') {
+      if (!sameOrigin) return json({ error: 'forbidden' }, 403);
+      let body;
+      try { body = await request.json(); } catch { return json({ error: 'bad_json' }, 400); }
+      return updateUser(env, body);
+    }
     if (path === '/api/admin/settings' && request.method === 'POST') {
       if (!sameOrigin) return json({ error: 'forbidden' }, 403);
       let body;
@@ -154,10 +172,68 @@ async function saveSettings(env, b) {
   const budget = n(b.daily_budget_usd, 0, 1000); if (budget != null) next.daily_budget_usd = Math.round(budget * 100) / 100;
   const iv = n(b.live_interval_sec, 10, 60); if (iv != null) next.live_interval_sec = Math.round(iv);
   const fx = n(b.thb_rate, 10, 100); if (fx != null) next.thb_rate = Math.round(fx * 100) / 100;
+  if (typeof b.prerecord_enabled === 'boolean') next.prerecord_enabled = b.prerecord_enabled;
+  const tc = n(b.trial_credits, 0, 120); if (tc != null) next.trial_credits = Math.round(tc);
+  const cp = n(b.credit_price_thb, 1, 1000); if (cp != null) next.credit_price_thb = Math.round(cp);
+  if (b.tiers && typeof b.tiers === 'object') {
+    const t = { ...next.tiers };
+    for (const role of ['creator', 'seller']) {
+      const x = b.tiers[role];
+      if (!x) continue;
+      t[role] = {
+        max_minutes: [2, 5, 10, 15, 30, 45, 60].includes(Number(x.max_minutes)) ? Number(x.max_minutes) : t[role].max_minutes,
+        prerecord: typeof x.prerecord === 'boolean' ? x.prerecord : t[role].prerecord,
+        daily_sessions: n(x.daily_sessions, 0, 100) != null ? Math.round(n(x.daily_sessions, 0, 100)) : t[role].daily_sessions,
+      };
+    }
+    next.tiers = t;
+  }
   await env.DB.batch(Object.entries(next).map(([k, v]) =>
     env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(k, JSON.stringify(v))));
   settingsCache = null;
   return getSettings(env);
+}
+
+/* ---------------- users (Google sign-in accounts) ---------------- */
+async function listUsers(env, q) {
+  const like = `%${String(q).slice(0, 60)}%`;
+  const { results } = await env.DB.prepare(`SELECT u.id, u.name, u.email, u.picture, u.shop, u.role, u.credits, u.recommended, u.note, u.created_at, u.last_login,
+      (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id) AS sessions,
+      (SELECT COALESCE(SUM(duration_sec), 0) FROM sessions s WHERE s.user_id = u.id) AS secs,
+      (SELECT ROUND(AVG(score)) FROM sessions s WHERE s.user_id = u.id AND s.score IS NOT NULL) AS avg_score,
+      (SELECT MAX(score) FROM sessions s WHERE s.user_id = u.id) AS best_score,
+      (SELECT score FROM sessions s WHERE s.user_id = u.id AND s.mode = 'rehearsal' AND s.score IS NOT NULL ORDER BY started_at DESC LIMIT 1) AS last_score,
+      (SELECT MAX(started_at) FROM sessions s WHERE s.user_id = u.id) AS last_session,
+      (SELECT COALESCE(SUM(sales_thb), 0) FROM sessions s WHERE s.user_id = u.id) AS sales_thb,
+      (SELECT COALESCE(SUM(amount_thb), 0) FROM payments p WHERE p.user_id = u.id AND p.status = 'paid') AS paid_thb
+    FROM users u WHERE (? = '%%' OR u.name LIKE ? OR u.email LIKE ? OR u.shop LIKE ?) ORDER BY u.last_login DESC LIMIT 300`)
+    .bind(like, like, like, like).all();
+  return { users: results };
+}
+
+async function userDetail(env, id) {
+  const user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
+  if (!user) return { error: 'not_found' };
+  const [sessions, ledger, payments] = (await env.DB.batch([
+    env.DB.prepare(`SELECT s.*, (SELECT COALESCE(SUM(cost_usd), 0) FROM ai_calls a WHERE a.session_id = s.id) AS cost
+      FROM sessions s WHERE user_id = ? ORDER BY started_at DESC LIMIT 100`).bind(id),
+    env.DB.prepare('SELECT * FROM credit_ledger WHERE user_id = ? ORDER BY ts DESC LIMIT 100').bind(id),
+    env.DB.prepare('SELECT * FROM payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 50').bind(id),
+  ])).map((r) => r.results);
+  return { user: { ...user, history: undefined }, sessions, ledger, payments };
+}
+
+async function updateUser(env, b) {
+  const user = await env.DB.prepare('SELECT id FROM users WHERE id = ?').bind(String(b.id || '')).first();
+  if (!user) return json({ error: 'not_found' }, 404);
+  if (ROLES.includes(b.role)) await env.DB.prepare('UPDATE users SET role = ? WHERE id = ?').bind(b.role, user.id).run();
+  if (typeof b.recommended === 'boolean') await env.DB.prepare('UPDATE users SET recommended = ? WHERE id = ?').bind(b.recommended ? 1 : 0, user.id).run();
+  if (typeof b.note === 'string') await env.DB.prepare('UPDATE users SET note = ? WHERE id = ?').bind(b.note.slice(0, 500), user.id).run();
+  const delta = Math.round(Number(b.credits_delta) || 0);
+  if (delta && Math.abs(delta) <= 10000) {
+    if ((await addCredits(env, user.id, delta, 'admin', 'admin')) == null) return json({ error: 'not_enough_credits' }, 400);
+  }
+  return json(await userDetail(env, user.id));
 }
 
 async function summary(env) {
@@ -182,6 +258,12 @@ async function summary(env) {
     q(`SELECT ts, route, model, status, latency_ms FROM ai_calls WHERE status != 'ok' ORDER BY ts DESC LIMIT 15`),
     q(`SELECT route, AVG(input_tokens) AS i, AVG(output_tokens) AS o, AVG(cache_read_tokens) AS cr, AVG(cache_write_tokens) AS cw, COUNT(*) AS n
       FROM ai_calls WHERE status = 'ok' AND day >= ? GROUP BY route`, days.d30),
+    q(`SELECT COUNT(*) AS users, COALESCE(SUM(created_at >= ?), 0) AS new_7d, COALESCE(SUM(role = 'creator'), 0) AS creators,
+      COALESCE(SUM(role = 'seller'), 0) AS sellers, COALESCE(SUM(role = 'admin'), 0) AS admins, COALESCE(SUM(recommended), 0) AS recommended,
+      COALESCE(SUM(credits), 0) AS credits_outstanding FROM users`, now - 7 * 864e5),
+    q(`SELECT COALESCE(SUM(CASE WHEN paid_at >= ? THEN amount_thb END), 0) AS thb_7d, COALESCE(SUM(CASE WHEN paid_at >= ? THEN amount_thb END), 0) AS thb_30d,
+      COALESCE(SUM(amount_thb), 0) AS thb_all, COUNT(*) AS paid_count FROM payments WHERE status = 'paid'`, now - 7 * 864e5, now - 30 * 864e5),
+    q(`SELECT p.*, u.name, u.email FROM payments p LEFT JOIN users u ON u.id = p.user_id ORDER BY p.created_at DESC LIMIT 20`),
   ];
   const res = (await env.DB.batch(stmts)).map((r) => r.results);
   const pick = (i) => res[i][0] || {};
@@ -210,5 +292,7 @@ async function summary(env) {
     recent_sessions: res[12],
     recent_errors: res[13],
     estimate: { live_calls_per_session: liveCalls, from_observed: { live: live.n >= 5, report: report.n >= 3 }, rows: estimate },
+    users: res[15]?.[0] || {}, revenue: res[16]?.[0] || {}, recent_payments: res[17] || [],
+    auth: { google: Boolean(env.GOOGLE_CLIENT_ID && env.AUTH_SECRET), stripe: Boolean(env.STRIPE_SECRET_KEY), webhook: Boolean(env.STRIPE_WEBHOOK_SECRET) },
   };
 }

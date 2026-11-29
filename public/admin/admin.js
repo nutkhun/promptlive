@@ -29,6 +29,8 @@ async function load() {
 function render() {
   renderAlert();
   renderTiles();
+  renderBiz();
+  renderTierSettings();
   renderBudget();
   const days = lastDays(30);
   const costByDay = Object.fromEntries(data.daily_cost.map((d) => [d.day, d.cost]));
@@ -53,6 +55,113 @@ function render() {
   table($('#errorsTable'), ['เวลา', 'ส่วน', 'โมเดล', 'สถานะ', 'เวลาตอบ'],
     data.recent_errors.map((e) => [new Date(e.ts).toLocaleString('th-TH'), ROUTE[e.route] || e.route, modelLabel(e.model), e.status, `${((e.latency_ms || 0) / 1000).toFixed(1)} วิ`]),
     [4], 'ไม่มีข้อผิดพลาด');
+}
+
+const ROLE = { admin: 'Admin', creator: 'Creator', seller: 'Seller' };
+const LEDGER = { trial: 'เครดิตทดลอง', purchase: 'ซื้อ', session: 'ใช้ซ้อม/ไลฟ์', refund: 'คืนนาทีที่ไม่ใช้', admin: 'แอดมินปรับ' };
+const STATUS = (s) => (s == null ? '-' : s >= 81 ? '👑 โคตรเทพ' : s >= 61 ? '🔥 จารย์' : s >= 41 ? '🌱 ฝึกหัด' : '🐣 อ่อนด๋อย');
+const date = (ms) => (ms ? new Date(ms).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '-');
+const baht = (v) => `฿${n0(v)}`;
+const mins = (sec) => `${n0((sec || 0) / 60)} นาที`;
+let users = [];
+let openUser = null;
+
+function renderBiz() {
+  const u = data.users || {}, rv = data.revenue || {}, a = data.auth || {};
+  $('#setupNote').textContent = `${a.google ? '✅' : '⚪'} Google sign-in · ${a.stripe ? '✅' : '⚪'} Stripe · ${a.webhook ? '✅' : '⚪'} Stripe webhook`;
+  const tiles = [
+    ['ผู้ใช้ทั้งหมด', n0(u.users), `ใหม่ 7 วัน ${n0(u.new_7d)}`],
+    ['Creator / Seller', `${n0(u.creators)} / ${n0(u.sellers)}`, `Admin ${n0(u.admins)}`],
+    ['⭐ ผู้มีแวว', n0(u.recommended), 'ที่แอดมินแนะนำ'],
+    ['รายได้ 7 วัน', baht(rv.thb_7d), `30 วัน ${baht(rv.thb_30d)}`],
+    ['รายได้รวม', baht(rv.thb_all), `${n0(rv.paid_count)} รายการ`],
+    ['เครดิตคงค้าง', n0(u.credits_outstanding), `≈ ${baht((u.credits_outstanding || 0) * (data.settings.credit_price_thb || 6))}`],
+  ];
+  $('#bizTiles').replaceChildren(...tiles.map(([l, v, sub]) => { const t = el('div', 'tile'); t.append(el('span', 't-label', l), el('span', 't-value', String(v)), el('span', 't-sub', sub)); return t; }));
+  table($('#paymentsTable'), ['เวลา', 'ผู้ใช้', 'เครดิต', 'จำนวนเงิน', 'สถานะ', 'โหมด'],
+    (data.recent_payments || []).map((p) => [date(p.created_at), p.name || p.email || p.user_id, n0(p.credits), baht(p.amount_thb), { paid: 'ชำระแล้ว', open: 'รอชำระ', expired: 'หมดอายุ' }[p.status] || p.status, p.livemode ? 'จริง' : 'ทดสอบ']),
+    [2, 3], 'ยังไม่มีการชำระเงิน');
+}
+
+async function loadUsers() {
+  const r = await fetch(`/api/admin/users?q=${encodeURIComponent($('#userSearch').value.trim())}`, { cache: 'no-store' });
+  if (!r.ok) return;
+  users = (await r.json()).users || [];
+  renderUsers();
+}
+
+function renderUsers() {
+  const t = $('#usersTable');
+  t.replaceChildren();
+  const head = ['', 'ผู้ใช้', 'ร้าน', 'ระดับ', 'เครดิต', 'ครั้ง', 'เวลารวม', 'เฉลี่ย', 'สูงสุด', 'สถานะล่าสุด', 'ยอดขาย (จำลอง)', 'จ่ายแล้ว', 'ใช้ล่าสุด', ''];
+  const hr = t.createTHead().insertRow();
+  head.forEach((h, i) => hr.append(el('th', [4, 5, 6, 7, 8, 10, 11].includes(i) ? 'r' : '', h)));
+  const tb = t.createTBody();
+  if (!users.length) { const td = tb.insertRow().insertCell(); td.colSpan = head.length; td.className = 'empty'; td.textContent = 'ยังไม่มีผู้ใช้ (ผู้ใช้จะปรากฏเมื่อเข้าสู่ระบบด้วย Google)'; return; }
+  users.forEach((u) => {
+    const tr = tb.insertRow();
+    const cells = [u.recommended ? '⭐' : '', `${u.name || '-'}\n${u.email || ''}`, u.shop || '-', ROLE[u.role] || u.role, u.role === 'admin' ? '∞' : n0(u.credits), n0(u.sessions),
+      mins(u.secs), u.avg_score ?? '-', u.best_score ?? '-', STATUS(u.last_score), baht(u.sales_thb), baht(u.paid_thb), date(u.last_session || u.last_login)];
+    cells.forEach((v, i) => { const td = tr.insertCell(); td.textContent = String(v); if ([4, 5, 6, 7, 8, 10, 11].includes(i)) td.className = 'r'; if (i === 1) td.className = 'who'; });
+    const b = el('button', 'ghost small', 'จัดการ');
+    b.type = 'button';
+    b.addEventListener('click', () => openUserPanel(u.id));
+    tr.insertCell().append(b);
+  });
+}
+
+async function openUserPanel(id) {
+  const r = await fetch(`/api/admin/user?id=${encodeURIComponent(id)}`, { cache: 'no-store' });
+  if (!r.ok) return;
+  showUser(await r.json());
+  $('#userPanel').hidden = false;
+  $('#userPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function showUser(d) {
+  openUser = d;
+  const u = d.user;
+  $('#upTitle').textContent = `${u.name || u.email} · ${ROLE[u.role] || u.role}${u.recommended ? ' · ⭐' : ''}`;
+  $('#upRole').value = u.role;
+  $('#upCredits').value = '';
+  $('#upRec').checked = !!u.recommended;
+  $('#upNote').value = u.note || '';
+  const ss = d.sessions;
+  const scored = ss.filter((s) => s.score != null);
+  const stats = [
+    ['อีเมล', u.email || '-'], ['ร้าน', u.shop || '-'], ['เครดิต', u.role === 'admin' ? 'ไม่จำกัด' : n0(u.credits)],
+    ['ซ้อม/ไลฟ์', `${ss.length} ครั้ง`], ['เวลารวม', mins(ss.reduce((a, s) => a + (s.duration_sec || 0), 0))],
+    ['คะแนนเฉลี่ย / สูงสุด', scored.length ? `${Math.round(scored.reduce((a, s) => a + s.score, 0) / scored.length)} / ${Math.max(...scored.map((s) => s.score))}` : '-'],
+    ['ขายได้ (จำลอง)', `${n0(ss.reduce((a, s) => a + (s.items || 0), 0))} ชิ้น · ${baht(ss.reduce((a, s) => a + (s.sales_thb || 0), 0))}`],
+    ['จ่ายแล้ว', baht(d.payments.filter((p) => p.status === 'paid').reduce((a, p) => a + p.amount_thb, 0))],
+    ['ค่า AI ที่ใช้', thb(ss.reduce((a, s) => a + (s.cost || 0), 0))], ['สมัครเมื่อ', date(u.created_at)], ['เข้าใช้ล่าสุด', date(u.last_login)],
+  ];
+  $('#upStats').replaceChildren(...stats.flatMap(([k, v]) => [el('dt', null, k), el('dd', null, String(v))]));
+  table($('#upSessions'), ['เวลา', 'โหมด', 'ความยาว', 'ความยาก', 'คะแนน', 'สถานะ', 'ขาย', 'ยอดขาย', 'ภารกิจ', 'เครดิต', 'คำแนะนำ AI'],
+    ss.map((s) => {
+      let adv = '';
+      try { const a = JSON.parse(s.advice || 'null'); adv = a ? [a.headline, ...(a.fixes || [])].filter(Boolean).join(' · ') : ''; } catch { /* old row */ }
+      return [date(s.started_at), s.mode === 'live' ? 'ไลฟ์จริง' : 'ซ้อม', s.ended_at ? fmtTime(s.duration_sec) : 'ไม่จบ', s.difficulty || '-', s.score ?? '-', STATUS(s.score),
+        s.items ?? '-', s.sales_thb != null ? baht(s.sales_thb) : '-', s.missions_total ? `${s.missions_done}/${s.missions_total}` : '-',
+        s.reserved != null ? `${s.reserved - (s.refunded || 0)}` : '∞', adv.slice(0, 120)];
+    }), [2, 4, 6, 7, 9], 'ยังไม่มีการซ้อม');
+  table($('#upLedger'), ['เวลา', 'รายการ', 'เปลี่ยน', 'คงเหลือ'], d.ledger.map((l) => [date(l.ts), LEDGER[l.reason] || l.reason, `${l.delta > 0 ? '+' : ''}${l.delta}`, l.balance_after ?? '-']), [2, 3], 'ไม่มีรายการ');
+  table($('#upPayments'), ['เวลา', 'เครดิต', 'เงิน', 'สถานะ'], d.payments.map((p) => [date(p.created_at), n0(p.credits), baht(p.amount_thb), p.status]), [1, 2], 'ไม่มีรายการ');
+}
+
+function renderTierSettings() {
+  const s = data.settings;
+  $('#t_prerecord').checked = !!s.prerecord_enabled;
+  $('#t_trial').value = s.trial_credits;
+  $('#t_price').value = s.credit_price_thb;
+  for (const role of ['creator', 'seller']) {
+    const t = s.tiers?.[role] || {};
+    const sel = $(`#t_${role}_max`);
+    sel.replaceChildren(...[2, 5, 10, 15, 30, 45, 60].map((m) => { const o = el('option', null, m === 60 ? '1 ชั่วโมง' : `${m} นาที`); o.value = String(m); return o; }));
+    sel.value = String(t.max_minutes || 60);
+    $(`#t_${role}_pre`).checked = t.prerecord !== false;
+    $(`#t_${role}_daily`).value = t.daily_sessions || 0;
+  }
 }
 
 function renderAlert() {
@@ -198,7 +307,35 @@ document.querySelectorAll('.seg button').forEach((b) => b.addEventListener('clic
   document.querySelectorAll('.seg button').forEach((x) => { x.classList.toggle('is-on', x === b); x.setAttribute('aria-selected', String(x === b)); });
   if (data) renderTiles();
 }));
-$('#refresh').addEventListener('click', load);
+$('#refresh').addEventListener('click', () => { load(); loadUsers(); });
+let searchT;
+$('#userSearch').addEventListener('input', () => { clearTimeout(searchT); searchT = setTimeout(loadUsers, 300); });
+$('#upClose').addEventListener('click', () => { $('#userPanel').hidden = true; });
+$('#upSave').addEventListener('click', async () => {
+  if (!openUser) return;
+  const body = { id: openUser.user.id, role: $('#upRole').value, recommended: $('#upRec').checked, note: $('#upNote').value };
+  const delta = Math.round(Number($('#upCredits').value) || 0);
+  if (delta) body.credits_delta = delta;
+  $('#upMsg').textContent = 'กำลังบันทึก...';
+  const r = await fetch('/api/admin/user', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { $('#upMsg').textContent = j.error === 'not_enough_credits' ? 'ลดเครดิตเกินที่มีอยู่' : `บันทึกไม่สำเร็จ (HTTP ${r.status})`; return; }
+  showUser(j);
+  $('#upMsg').textContent = 'บันทึกแล้ว';
+  loadUsers();
+  load();
+});
+$('#tierForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const tier = (role) => ({ max_minutes: Number($(`#t_${role}_max`).value), prerecord: $(`#t_${role}_pre`).checked, daily_sessions: Number($(`#t_${role}_daily`).value) || 0 });
+  const body = { prerecord_enabled: $('#t_prerecord').checked, trial_credits: Number($('#t_trial').value), credit_price_thb: Number($('#t_price').value), tiers: { creator: tier('creator'), seller: tier('seller') } };
+  $('#tierNote').textContent = 'กำลังบันทึก...';
+  const r = await fetch('/api/admin/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) { $('#tierNote').textContent = `บันทึกไม่สำเร็จ (HTTP ${r.status})`; return; }
+  data.settings = (await r.json()).settings;
+  $('#tierNote').textContent = 'บันทึกแล้ว มีผลกับผู้ใช้ภายใน 15 วินาที';
+  render();
+});
 $('#settingsForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const note = $('#saveNote');
@@ -219,3 +356,4 @@ $('#settingsForm').addEventListener('submit', async (e) => {
 });
 setInterval(load, 60000);
 load();
+loadUsers();
