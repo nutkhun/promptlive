@@ -319,7 +319,7 @@ $('#upSave').addEventListener('click', async () => {
   $('#upMsg').textContent = 'กำลังบันทึก...';
   const r = await fetch('/api/admin/user', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) { $('#upMsg').textContent = j.error === 'not_enough_credits' ? 'ลดเครดิตเกินที่มีอยู่' : `บันทึกไม่สำเร็จ (HTTP ${r.status})`; return; }
+  if (!r.ok) { $('#upMsg').textContent = j.error === 'not_enough_credits' ? 'ลดเครดิตเกินที่มีอยู่' : j.error === 'last_admin' ? 'ต้องมี Admin อย่างน้อย 1 คน เพิ่ม Admin คนอื่นก่อนแล้วค่อยเปลี่ยน' : `บันทึกไม่สำเร็จ (HTTP ${r.status})`; return; }
   showUser(j);
   $('#upMsg').textContent = 'บันทึกแล้ว';
   loadUsers();

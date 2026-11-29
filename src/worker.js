@@ -201,7 +201,8 @@ async function saveSession(env, b, uid = null) {
   }
   if (b.phase === 'end') {
     const owner = await env.DB.prepare('SELECT user_id FROM sessions WHERE id = ?').bind(b.id).first();
-    if (!owner || (owner.user_id && owner.user_id !== uid)) return;
+    // only the owner may finish a session (with sign-in on, every session has an owner)
+    if (!owner || (authEnabled(env) ? owner.user_id !== uid : owner.user_id && owner.user_id !== uid)) return;
     const advice = b.advice && typeof b.advice === 'object' ? JSON.stringify({
       headline: str(b.advice.headline, 200), fixes: (Array.isArray(b.advice.fixes) ? b.advice.fixes : []).slice(0, 4).map((x) => str(x, 160)),
       strengths: (Array.isArray(b.advice.strengths) ? b.advice.strengths : []).slice(0, 3).map((x) => str(x, 160)),

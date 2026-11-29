@@ -1,4 +1,5 @@
 import { ROLES, addCredits } from './billing.js';
+import { authEnabled, userIdFrom } from './auth.js';
 // Admin dashboard back end: password login, settings, pricing and usage summaries.
 // The dashboard page itself lives in public/admin/ and is only served after login.
 
@@ -82,7 +83,25 @@ function safeEqual(a, b) {
   for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return r === 0;
 }
+// With Google sign-in on, the admin dashboard also needs a signed-in Google account whose role is Admin,
+// so a Creator or Seller cannot get in even if they learn the password. Until the first Admin exists
+// (first-time setup), the password alone is enough so the owner can promote their own account.
+async function adminRoleOk(request, env) {
+  if (!authEnabled(env)) return true;
+  const any = await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").first();
+  if (!any?.n) return true;
+  const uid = await userIdFrom(request, env);
+  if (!uid) return false;
+  const u = await env.DB.prepare('SELECT role FROM users WHERE id = ?').bind(uid).first();
+  return u?.role === 'admin';
+}
+
 async function isAuthed(request, env) {
+  if (!(await passwordCookieOk(request, env))) return false;
+  return adminRoleOk(request, env);
+}
+
+async function passwordCookieOk(request, env) {
   if (!env.ADMIN_PASSWORD) return false;
   const c = (request.headers.get('cookie') || '').split(/;\s*/).find((x) => x.startsWith(`${COOKIE}=`));
   if (!c) return false;
@@ -121,6 +140,7 @@ export async function handleAdmin(request, env, url) {
     const pw = String(form.get('password') || '');
     const ok = safeEqual(await hmac('pw-check', pw), await hmac('pw-check', env.ADMIN_PASSWORD));
     if (!ok) return loginPage('รหัสผ่านไม่ถูกต้อง', 401);
+    if (!(await adminRoleOk(request, env))) return loginPage('บัญชีนี้ไม่ใช่แอดมิน: เปิดแอปแล้วเข้าสู่ระบบด้วยบัญชี Google ที่เป็น Admin ก่อน แล้วกลับมาที่หน้านี้', 403);
     const exp = Date.now() + 7 * 864e5;
     const sig = await hmac(`${env.AUTH_SECRET || ""}:${env.ADMIN_PASSWORD}`, `admin:${exp}`);
     return new Response(null, { status: 303, headers: {
@@ -153,7 +173,11 @@ export async function handleAdmin(request, env, url) {
     return json({ error: 'not_found' }, 404);
   }
 
-  if (!authed) return path === '/admin' || path === '/admin/' || path.endsWith('.html') ? loginPage() : new Response('unauthorized', { status: 401 });
+  if (!authed) {
+    // a valid password cookie but not an Admin Google account: say why
+    const why = (await passwordCookieOk(request, env)) ? 'ต้องเข้าสู่ระบบในแอปด้วยบัญชี Google ที่เป็น Admin ก่อน' : '';
+    return path === '/admin' || path === '/admin/' || path.endsWith('.html') ? loginPage(why, why ? 403 : 200) : new Response('unauthorized', { status: 401 });
+  }
   if (path === '/admin') return Response.redirect(`${url.origin}/admin/`, 302);
   const res = await env.ASSETS.fetch(request);
   const out = new Response(res.body, res);
@@ -226,7 +250,14 @@ async function userDetail(env, id) {
 async function updateUser(env, b) {
   const user = await env.DB.prepare('SELECT id FROM users WHERE id = ?').bind(String(b.id || '')).first();
   if (!user) return json({ error: 'not_found' }, 404);
-  if (ROLES.includes(b.role)) await env.DB.prepare('UPDATE users SET role = ? WHERE id = ?').bind(b.role, user.id).run();
+  if (ROLES.includes(b.role)) {
+    const cur = await env.DB.prepare('SELECT role FROM users WHERE id = ?').bind(user.id).first();
+    if (cur.role === 'admin' && b.role !== 'admin') {
+      const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").first();
+      if (n.n <= 1) return json({ error: 'last_admin' }, 400);
+    }
+    await env.DB.prepare('UPDATE users SET role = ? WHERE id = ?').bind(b.role, user.id).run();
+  }
   if (typeof b.recommended === 'boolean') await env.DB.prepare('UPDATE users SET recommended = ? WHERE id = ?').bind(b.recommended ? 1 : 0, user.id).run();
   if (typeof b.note === 'string') await env.DB.prepare('UPDATE users SET note = ? WHERE id = ?').bind(b.note.slice(0, 500), user.id).run();
   const delta = Math.round(Number(b.credits_delta) || 0);
