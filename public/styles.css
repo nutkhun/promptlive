@@ -254,14 +254,17 @@ textarea { min-height: 200px; line-height: 1.65; resize: vertical; }
 .mode-live .cmts, .mode-live .gifts, .mode-live .hearts, .mode-live .toast, .mode-live .coach { display: none !important; }
 
 /* teleprompter + coach, placed clear of each layout's top furniture */
-.prompter { position: absolute; left: 3.5%; right: 3.5%; top: calc(10.5% + env(safe-area-inset-top, 0px)); height: 31%; background: rgba(10,8,16,.6); border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; }
+.prompter { position: absolute; left: 3.5%; right: 3.5%; top: calc(10.5% + env(safe-area-inset-top, 0px)); height: 31%; background: rgba(10,8,16,.74); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; }
 .skin-shopee .prompter { top: calc(30.5% + env(safe-area-inset-top, 0px)); height: 28%; }
 .mode-live .prompter { height: 22%; }
 .prompter-view { position: relative; flex: 1; min-height: 0; overflow: hidden; -webkit-mask-image: linear-gradient(transparent 0, #000 14%, #000 72%, transparent 100%); mask-image: linear-gradient(transparent 0, #000 14%, #000 72%, transparent 100%); cursor: pointer; }
-.prompter-text { padding: 14px 14px 70%; font-size: 2.05cqh; line-height: 1.55; font-weight: 500; text-shadow: 0 1px 3px rgba(0,0,0,.9); will-change: transform; }
+.prompter-text { padding: 10px 14px 70%; font-size: 2.05cqh; line-height: 1.6; font-weight: 500; text-shadow: 0 1px 3px rgba(0,0,0,.9); will-change: transform; }
 .prompter-text p { margin: 0 0 .55em; }
 .prompter-text p.np-head { color: #ffd27a; font-weight: 600; margin-top: .4em; }
-.prompter-ctl { position: absolute; right: 6px; bottom: 6px; display: flex; gap: 4px; align-items: center; background: rgba(0,0,0,.55); border-radius: 999px; padding: 3px; font-size: 12px; }
+/* the notes have their own header bar, so the controls never cover the text */
+.np-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 6px 5px 10px; border-top: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.05); }
+.np-title { font-size: 1.55cqh; font-weight: 700; color: #ffd27a; white-space: nowrap; }
+.prompter-ctl { display: flex; gap: 4px; align-items: center; font-size: 12px; }
 .prompter-ctl button { border: 0; background: rgba(255,255,255,.14); color: #fff; border-radius: 999px; min-width: 28px; height: 26px; padding: 0 8px; font-size: 12px; }
 .prompter-ctl span { min-width: 30px; text-align: center; font-variant-numeric: tabular-nums; }
 .tp-show { position: absolute; top: calc(11% + env(safe-area-inset-top, 0px)); right: 3%; border: 0; background: rgba(0,0,0,.45); color: #fff; border-radius: 999px; padding: 6px 12px; font-size: 13px; }
@@ -394,7 +397,9 @@ textarea { min-height: 200px; line-height: 1.65; resize: vertical; }
 .toast-home { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); background: var(--text); color: var(--ink); padding: 10px 16px; border-radius: 999px; font-size: .9rem; z-index: 50; max-width: 90vw; }
 
 /* ---------- AI coach panel ---------- */
-.coachp { display: flex; flex-direction: column; gap: 6px; padding: 8px 9px 6px; font-size: 1.5cqh; }
+.coachp { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 9px; font-size: 1.5cqh; }
+/* one guidance card at a time: a fresh coach/AI tip replaces the "now" step, then the step comes back */
+.coachp:has(.hint:not([hidden]):not(.old)) .stage { display: none; }
 .mode-live .coachp { display: none; }
 .mission { display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,.1); border-radius: 10px; padding: 6px 9px; }
 .mission .m-ico { font-size: 1.3em; }
@@ -455,6 +460,21 @@ textarea { min-height: 200px; line-height: 1.65; resize: vertical; }
 .violations .v-text { color: var(--muted); font-size: .88rem; }
 .violations .v-fix { font-size: .88rem; }
 
+/* ---------- sign in ---------- */
+.signin { min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px calc(24px + env(safe-area-inset-bottom, 0px)); }
+.signin-box { width: 100%; max-width: 420px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); border-radius: 24px; padding: 28px 22px; display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; }
+.signin-logo { width: 150px; height: 150px; border-radius: 28px; }
+.signin-box h1 { margin: 0; font-family: var(--display); font-weight: 800; font-size: 1.45rem; letter-spacing: -.01em; line-height: 1.25; }
+.signin-points { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; text-align: left; width: 100%; }
+.signin-points li { background: var(--panel2); border-radius: 12px; padding: 10px 12px; }
+.gsi-btn { min-height: 44px; display: flex; justify-content: center; }
+.account { display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 5px 6px 5px 6px; max-width: 100%; }
+.account img { width: 36px; height: 36px; border-radius: 50%; background: var(--panel2); object-fit: cover; flex: none; }
+.acc-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.acc-text b { font-size: .92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.acc-text small { color: var(--muted); font-size: .76rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.account .ghost.small { margin-left: auto; padding: 6px 12px; border-radius: 999px; font-size: .82rem; border-width: 1px; }
+
 /* ---------- install card ---------- */
 .install { position: fixed; inset: 0; z-index: 60; background: rgba(14,11,20,.45); display: flex; align-items: flex-end; justify-content: center; padding: 16px max(16px, env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); animation: fadein .25s ease-out; }
 .install-box { width: 100%; max-width: 440px; background: var(--panel); border: 1px solid var(--line); border-radius: 24px; padding: 24px 20px 18px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; box-shadow: 0 -10px 40px rgba(14,11,20,.18); animation: slideup .35s ease-out; }
@@ -508,7 +528,7 @@ textarea { min-height: 200px; line-height: 1.65; resize: vertical; }
 .stage { display: flex; gap: 8px; align-items: flex-start; background: rgba(54,211,153,.18); border-radius: 10px; padding: 6px 9px; font-size: 1em; line-height: 1.35; font-weight: 500; }
 .stage .st-label { flex: none; background: var(--ok); color: #04210f; font-weight: 700; font-size: .8em; border-radius: 6px; padding: 1px 6px; margin-top: .1em; }
 .hint .h-src { flex: none; background: rgba(0,0,0,.18); border-radius: 6px; padding: 0 6px; font-size: .8em; font-weight: 700; margin-top: .1em; }
-.hint.old { opacity: .62; }
+.hint.old { display: none; }
 @media (max-width: 640px) { .catalog { gap: 6px; } .cprod { font-size: .78rem; } }
 
 /* ---------- game: levels, missions, combo, superfan, confetti ---------- */
@@ -565,8 +585,8 @@ textarea { min-height: 200px; line-height: 1.65; resize: vertical; }
 .ui-tiktok .cm.sys { font-size: 1.15em; opacity: .85; }
 .ui-tiktok .cm .cav { width: 1.6em; height: 1.6em; font-size: .7em; }
 .ui-tiktok .cm-name { font-size: .7em; }
-.ui-shopee .cm { font-size: 1.75em; }
-.ui-shopee .cm.join, .ui-shopee .cm.sys { font-size: 1.2em; }
+.ui-shopee .cm { font-size: .95em; }
+.ui-shopee .cm.join, .ui-shopee .cm.sys { font-size: .85em; }
 .ui-tiktok .cmts { max-height: 34%; width: 80%; }
 .ui-shopee .cmts { max-height: 30%; width: 82%; }
 
@@ -604,8 +624,10 @@ textarea { min-height: 200px; line-height: 1.65; resize: vertical; }
   .prompter { height: 39%; }
   .skin-shopee .prompter { height: 31%; }
   .prompter-text { font-size: 2.7cqh; }
-  .prompter-ctl { font-size: 15px; gap: 6px; }
-  .prompter-ctl button { min-width: 38px; height: 36px; font-size: 16px; }
+  .prompter-ctl { font-size: 15px; gap: 5px; }
+  .prompter-ctl button { min-width: 36px; height: 34px; font-size: 16px; }
+  .np-title { font-size: 1.9cqh; }
+  .checks { display: none; }
   .tp-show { font-size: 16px; padding: 10px 16px; }
   .pin-ctl { font-size: 16px; }
   .pin-ctl button { width: 36px; height: 36px; font-size: 22px; }
@@ -643,7 +665,7 @@ textarea { min-height: 200px; line-height: 1.65; resize: vertical; }
   .sp-code b { font-size: 1.3em; }
   .sp-reward { font-size: .72em; width: 26%; }
   .sp-task:nth-of-type(3) { display: none; }
-  .skin-shopee .prompter { top: calc(33% + env(safe-area-inset-top, 0px)); height: 29%; }
+  .skin-shopee .prompter { top: calc(33% + env(safe-area-inset-top, 0px)); height: 31%; }
   .skin-shopee .tp-show { top: calc(33% + env(safe-area-inset-top, 0px)); }
   .ui-shopee .cmts { bottom: 15%; max-height: 20%; }
   .ui-shopee .toast { bottom: 36%; }
@@ -661,3 +683,4 @@ textarea { min-height: 200px; line-height: 1.65; resize: vertical; }
   .outcomes dd { font-size: 1.7rem; }
   .transcript { font-size: 1rem; }
 }
+#stageBox { height: auto; }

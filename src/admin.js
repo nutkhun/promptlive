@@ -78,7 +78,7 @@ async function isAuthed(request, env) {
   if (!c) return false;
   const [exp, sig] = c.slice(COOKIE.length + 1).split('.');
   if (!exp || !sig || Number(exp) < Date.now()) return false;
-  return safeEqual(sig, await hmac(env.ADMIN_PASSWORD, `admin:${exp}`));
+  return safeEqual(sig, await hmac(`${env.AUTH_SECRET || ""}:${env.ADMIN_PASSWORD}`, `admin:${exp}`));
 }
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
@@ -112,7 +112,7 @@ export async function handleAdmin(request, env, url) {
     const ok = safeEqual(await hmac('pw-check', pw), await hmac('pw-check', env.ADMIN_PASSWORD));
     if (!ok) return loginPage('รหัสผ่านไม่ถูกต้อง', 401);
     const exp = Date.now() + 7 * 864e5;
-    const sig = await hmac(env.ADMIN_PASSWORD, `admin:${exp}`);
+    const sig = await hmac(`${env.AUTH_SECRET || ""}:${env.ADMIN_PASSWORD}`, `admin:${exp}`);
     return new Response(null, { status: 303, headers: {
       location: '/admin/',
       'set-cookie': `${COOKIE}=${exp}.${sig}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=604800`,

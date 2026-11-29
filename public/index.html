@@ -22,11 +22,31 @@
 </head>
 <body>
 
+<!-- ============ SIGN IN (only when Google sign-in is configured) ============ -->
+<section id="signin" class="screen signin" hidden>
+  <div class="signin-box">
+    <img class="signin-logo" src="/icons/icon-512.png" alt="PromptLive" width="160" height="160">
+    <h1>ซ้อมไลฟ์ให้ปัง ก่อนออกไลฟ์จริง</h1>
+    <ul class="signin-points">
+      <li>🎯 ผู้ชม AI และโค้ชตอบสนองทุกคำที่คุณพูด</li>
+      <li>🏆 เก็บด่านและภารกิจ เลื่อนขั้นได้ทุกเครื่อง</li>
+      <li>📈 ดูคะแนนและพัฒนาการของคุณทุกครั้ง</li>
+    </ul>
+    <div class="gsi-btn" id="gsiBtn"></div>
+    <p class="note" id="signinMsg">เข้าสู่ระบบด้วยบัญชี Google (Gmail) เราใช้ชื่อ อีเมล และรูปโปรไฟล์ เพื่อบันทึกด่านและประวัติการซ้อมของคุณเท่านั้น</p>
+  </div>
+</section>
+
 <!-- ============ HOME / SETUP ============ -->
 <main id="home" class="screen home">
   <header class="brand">
     <h1 class="logo"><img src="/brand/logo.png" alt="PromptLive" width="1000" height="169"><span class="logo-pulse" aria-hidden="true"></span></h1>
     <p class="tag">ซ้อมไลฟ์ให้ปัง ก่อนออกไลฟ์จริง</p>
+    <div class="account" id="account" hidden>
+      <img id="accPic" alt="" width="36" height="36" referrerpolicy="no-referrer">
+      <div class="acc-text"><b id="accName"></b><small id="accEmail"></small></div>
+      <button type="button" class="ghost small" id="signOut">ออกจากระบบ</button>
+    </div>
   </header>
 
   <section class="card stage-card" id="stageCard"></section>
@@ -255,15 +275,18 @@
           <div class="checks" id="checks"></div>
           <div class="hint" id="hintBox" hidden role="status"><span class="h-src" id="hintSrc">โค้ช</span><span id="hintText"></span></div>
         </div>
-        <div class="prompter-view" id="prompterView"><div class="prompter-text" id="prompterText"></div></div>
-        <div class="prompter-ctl">
+        <div class="np-bar">
+          <span class="np-title">📋 โน้ตสินค้า</span>
+          <div class="prompter-ctl">
           <button type="button" id="tpPlay" aria-label="หยุด/เลื่อนโน้ต">⏸</button>
           <button type="button" id="tpSlower" aria-label="ช้าลง">−</button>
           <span id="tpSpeed">1x</span>
           <button type="button" id="tpFaster" aria-label="เร็วขึ้น">+</button>
           <button type="button" id="sfxBtn" aria-label="เสียงเอฟเฟกต์">🔔</button>
           <button type="button" id="tpHide">ซ่อน</button>
+          </div>
         </div>
+        <div class="prompter-view" id="prompterView"><div class="prompter-text" id="prompterText"></div></div>
       </div>
       <button type="button" class="tp-show" id="tpShow" hidden>🤖 โค้ช</button>
       <div class="pin-ctl" id="pinCtl" hidden>

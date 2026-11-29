@@ -91,6 +91,17 @@ npx wrangler dev
 ```
 Then open http://localhost:8787 (camera access needs `https://` or `localhost`).
 
+### Google sign-in (optional)
+When `GOOGLE_CLIENT_ID` (var in `wrangler.jsonc`) and `AUTH_SECRET` (secret) are set, the app asks people to sign
+in with Google before practising. Their level and practice history are stored in D1 (`users` table) and follow
+them to any device; each session summary records the user. Without them the app works with no account.
+1. Google Cloud Console → APIs & Services → OAuth consent screen: External, app name PromptLive, your support email.
+2. Credentials → Create credentials → OAuth client ID → Web application.
+   Authorized JavaScript origins: `https://promptlive.getworkdone.space` (no redirect URI needed).
+3. Put the client ID in `wrangler.jsonc` → `GOOGLE_CLIENT_ID`.
+4. `openssl rand -base64 48 | npx wrangler secret put AUTH_SECRET` (also signs the admin cookie)
+5. `npx wrangler d1 migrations apply promptlive-db --remote`, then deploy.
+
 ### Admin password
 ```bash
 npx wrangler secret put ADMIN_PASSWORD

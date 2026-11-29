@@ -17,10 +17,13 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "promptlive-db", "database_id": "f8a6b814-cfd6-43f4-90a4-cff353ef1788", "migrations_dir": "migrations" }
   ],
-  // Default models (the admin dashboard can change them). Secrets: ANTHROPIC_API_KEY, ADMIN_PASSWORD.
+  // Default models (the admin dashboard can change them). Secrets: ANTHROPIC_API_KEY, ADMIN_PASSWORD, AUTH_SECRET.
+  // GOOGLE_CLIENT_ID: the OAuth "Web application" client ID from Google Cloud (public, not a secret).
+  // Leave it empty to run without sign-in.
   "vars": {
     "LIVE_MODEL": "claude-opus-5-5",
-    "REPORT_MODEL": "claude-opus-5-5"
+    "REPORT_MODEL": "claude-opus-5-5",
+    "GOOGLE_CLIENT_ID": ""
   },
   // Per-visitor limit on AI calls (protects the API key from abuse).
   "ratelimits": [

@@ -733,7 +733,7 @@ function openBrief() {
 
 /* ---------------- screens ---------------- */
 function showScreen(id) {
-  ['home', 'brief', 'studio', 'result'].forEach((s) => ($('#' + s).hidden = s !== id));
+  ['signin', 'home', 'brief', 'studio', 'result'].forEach((s) => ($('#' + s).hidden = s !== id));
   document.body.classList.toggle('in-studio', id === 'studio');
   window.scrollTo(0, 0);
 }
@@ -2287,6 +2287,7 @@ function saveHistory(r) {
   S.prev = [...hist].reverse().find((h) => h.mode === settings.mode) || null;
   hist.push({ ts: Date.now(), mode: settings.mode, overall: r.overall, dur: r.duration, min: rehearsal() ? settings.minutes : null, missions: S.missionResult?.doneN ?? null });
   store.set('pl.history', hist.slice(-60));
+  pushProgress();
 }
 
 const LOCAL_FIX = {
@@ -2587,7 +2588,106 @@ function initInstall() {
   setTimeout(showInstallCard, 1200);
 }
 
+/* ---------------- Google sign-in ---------------- */
+// Only when the server has GOOGLE_CLIENT_ID + AUTH_SECRET; otherwise (or offline) the app works without an account.
+let account = null;
+let authOn = false;
+let gsiClientId = '';
+
+async function initAuth() {
+  $('#signOut').addEventListener('click', signOut);
+  let j = null;
+  try { const r = await fetch('/api/me', { cache: 'no-store' }); j = r.ok ? await r.json() : null; } catch { j = null; }
+  if (!j || !j.enabled) return;
+  authOn = true;
+  gsiClientId = j.client_id;
+  if (j.user) { setAccount(j.user, j.progress); return; }
+  $('#installCard').hidden = true;
+  showScreen('signin');
+  loadGsi(j.client_id);
+}
+
+function loadGsi(clientId) {
+  const start = () => {
+    google.accounts.id.initialize({
+      client_id: clientId, callback: onGoogleCredential, auto_select: true, cancel_on_tap_outside: false,
+      itp_support: true, use_fedcm_for_prompt: true, context: 'signin',
+    });
+    google.accounts.id.renderButton($('#gsiBtn'), { theme: 'filled_black', size: 'large', shape: 'pill', text: 'signin_with', locale: 'th', width: 300 });
+    google.accounts.id.prompt();
+  };
+  if (window.google?.accounts?.id) { start(); return; }
+  const sc = document.createElement('script');
+  sc.src = 'https://accounts.google.com/gsi/client';
+  sc.async = true;
+  sc.onload = start;
+  sc.onerror = () => { $('#signinMsg').textContent = 'โหลดปุ่ม Google ไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วรีเฟรชหน้า'; };
+  document.head.append(sc);
+}
+
+async function onGoogleCredential(resp) {
+  $('#signinMsg').textContent = 'กำลังเข้าสู่ระบบ...';
+  try {
+    const r = await fetch('/api/auth/google', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ credential: resp.credential }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.user) throw new Error(j.error || 'failed');
+    setAccount(j.user, j.progress);
+    showScreen('home');
+    renderHome();
+    toastHome(`ยินดีต้อนรับ ${j.user.name || ''} 👋`);
+    setTimeout(showInstallCard, 700); // right after signing in on a phone, offer to install the app
+  } catch {
+    $('#signinMsg').textContent = 'เข้าสู่ระบบไม่สำเร็จ ลองกดปุ่มอีกครั้ง';
+  }
+}
+
+function setAccount(user, progress) {
+  account = user;
+  $('#account').hidden = false;
+  $('#accName').textContent = user.name || user.email;
+  $('#accEmail').textContent = user.email;
+  $('#accPic').src = user.picture || '/icons/icon-192.png';
+  if (progress) mergeProgress(progress);
+}
+
+// Combine this device's level and history with the account's, keep the best of both, save both ways.
+function mergeProgress(p) {
+  const remote = Array.isArray(p.history) ? p.history : [];
+  const byTs = new Map([...remote, ...store.get('pl.history', [])].filter((h) => h && h.ts).map((h) => [h.ts, h]));
+  const hist = [...byTs.values()].sort((a, b) => a.ts - b.ts).slice(-60);
+  store.set('pl.history', hist);
+  const n = clamp(Math.max(stage.n || 1, p.stage || 1), 1, STAGES.length);
+  const changed = n !== p.stage || hist.length !== remote.length;
+  stage = { n };
+  store.set('pl.stage', stage);
+  if (!$('#home').hidden) renderHome();
+  if (changed) pushProgress();
+}
+
+function pushProgress() {
+  if (!authOn || !account) return;
+  fetch('/api/progress', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, keepalive: true,
+    body: JSON.stringify({ stage: stage.n, history: store.get('pl.history', []) }),
+  }).catch(() => {});
+}
+
+async function signOut() {
+  await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+  try { window.google?.accounts?.id?.disableAutoSelect(); } catch { /* not loaded */ }
+  account = null;
+  // progress is saved in the account; clear it from this device so the next person starts fresh
+  store.set('pl.history', []);
+  stage = { n: 1 };
+  store.set('pl.stage', stage);
+  $('#account').hidden = true;
+  showScreen('signin');
+  $('#signinMsg').textContent = 'ออกจากระบบแล้ว';
+  loadGsi(gsiClientId);
+}
+
 initHome();
 initPrompterControls();
 initStudioControls();
 initInstall();
+initAuth();

@@ -4,10 +4,12 @@
 //   POST /api/session  -> anonymous session summary (for the admin dashboard)
 //   POST /api/transcribe -> Thai speech-to-text fallback (Whisper on Workers AI, binding AI)
 //   GET  /api/status   -> whether AI is available right now
+//   GET  /api/me, POST /api/auth/google, /api/auth/logout, /api/progress -> Google sign-in (see auth.js)
 //   /admin, /api/admin/* -> password-protected dashboard (see admin.js)
-// Secrets: ANTHROPIC_API_KEY, ADMIN_PASSWORD. Usage and settings live in D1 (binding DB).
+// Secrets: ANTHROPIC_API_KEY, ADMIN_PASSWORD, AUTH_SECRET. Var: GOOGLE_CLIENT_ID. Data lives in D1 (binding DB).
 import Anthropic from '@anthropic-ai/sdk';
 import { handleAdmin, getSettings, todayCost, bangkokDay, priceOf } from './admin.js';
+import { handleAuth, userIdFrom } from './auth.js';
 
 const MAX_LIVE_BODY = 40_000;
 const MAX_REPORT_BODY = 120_000;
@@ -44,10 +46,12 @@ export default {
       const st = await aiState(env);
       return json({ ai: st.ok, reason: st.reason, live_interval_sec: st.settings.live_interval_sec, stt: Boolean(env.AI) });
     }
+    if (path === '/api/me') return handleAuth(request, env, path);
     if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
 
     // Only this site's own pages may call these endpoints.
     if (request.headers.get('origin') !== url.origin) return json({ error: 'forbidden' }, 403);
+    if (path.startsWith('/api/auth/') || path === '/api/progress') return handleAuth(request, env, path);
     if (env.AI_LIMIT) {
       const ip = request.headers.get('cf-connecting-ip') || 'unknown';
       const { success } = await env.AI_LIMIT.limit({ key: ip });
@@ -63,7 +67,8 @@ export default {
     try { body = JSON.parse(raw); } catch { return json({ error: 'bad_json' }, 400); }
 
     if (route === 'session') {
-      ctx.waitUntil(saveSession(env, body).catch((e) => console.error('session save failed', e)));
+      const uid = await userIdFrom(request, env).catch(() => null);
+      ctx.waitUntil(saveSession(env, body, uid).catch((e) => console.error('session save failed', e)));
       return json({ ok: true });
     }
 
@@ -159,15 +164,15 @@ async function logCall(env, { route, session_id, model, usage, ms, status }) {
 const int = (v, max = 1e9) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(0, Math.min(max, n)) : null; };
 const pickStr = (v, allowed) => (allowed.includes(v) ? v : null);
 
-async function saveSession(env, b) {
+async function saveSession(env, b, uid = null) {
   if (!env.DB || typeof b.id !== 'string' || !/^[\w-]{8,40}$/.test(b.id)) return;
   const now = Date.now();
   if (b.phase === 'start') {
-    await env.DB.prepare(`INSERT OR IGNORE INTO sessions (id, started_at, day, mode, skin, category, difficulty, minutes, device, installed, ai)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    await env.DB.prepare(`INSERT OR IGNORE INTO sessions (id, started_at, day, mode, skin, category, difficulty, minutes, device, installed, ai, user_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(b.id, now, bangkokDay(now), pickStr(b.mode, ['rehearsal', 'live']), pickStr(b.skin, ['tiktok', 'shopee']),
         typeof b.category === 'string' ? b.category.slice(0, 20) : null, pickStr(b.difficulty, ['easy', 'normal', 'hard', 'extreme']),
-        int(b.minutes, 120), pickStr(b.device, ['phone', 'desktop']), b.installed ? 1 : 0, b.ai ? 1 : 0)
+        int(b.minutes, 120), pickStr(b.device, ['phone', 'desktop']), b.installed ? 1 : 0, b.ai ? 1 : 0, uid)
       .run();
     return;
   }
