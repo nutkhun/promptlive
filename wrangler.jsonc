@@ -23,7 +23,7 @@
   "vars": {
     "LIVE_MODEL": "claude-opus-5-5",
     "REPORT_MODEL": "claude-opus-5-5",
-    "GOOGLE_CLIENT_ID": ""
+    "GOOGLE_CLIENT_ID": "208585815709-lps8ie44ni71ljjl9m1ilrf00a2qme5e.apps.googleusercontent.com"
   },
   // Per-visitor limit on AI calls (protects the API key from abuse).
   "ratelimits": [
