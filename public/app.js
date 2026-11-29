@@ -11,7 +11,7 @@ const infoOf = (p) => (p && p.sid ? CATALOG_BY_SID[p.sid] : null);
 const imgOf = (p) => (p && (p.img || (p.sid && PHOTO_CREDITS[p.sid] ? p.image : ''))) || '';
 
 const CONFIG = {
-  rehearsalMinutes: [15, 20, 25, 30],
+  rehearsalMinutes: [5, 10, 15, 30, 60], // 10/15 and 30/60 unlock with good scores (see LEVELS)
   demoMinutes: 2,
   liveMaxMinutes: 60,
   maxProducts: 10,
@@ -93,11 +93,23 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 
 /* ---------------- settings ---------------- */
 const DEFAULTS = {
-  mode: 'rehearsal', minutes: 15, skin: 'tiktok', difficulty: 'normal', category: 'skincare',
-  host: 'ร้านผิวใสบายใจ', products: null, script: '', prompter: true, record: true, strict: true,
+  mode: 'rehearsal', minutes: 5, skin: 'tiktok', difficulty: 'normal', category: 'skincare',
+  host: '', products: null, script: '', prompter: true, record: true, strict: true,
 };
 let settings = { ...DEFAULTS, ...store.get('pl.settings', {}) };
-if (![CONFIG.demoMinutes, ...CONFIG.rehearsalMinutes].includes(settings.minutes)) settings.minutes = DEFAULTS.minutes;
+// Longer rehearsals unlock after two 90+ scores on a full-length session of the previous level.
+const LEVELS = [
+  { minutes: [10, 15], needMin: 5, needScore: 90, needCount: 2 },
+  { minutes: [30, 60], needMin: 15, needScore: 90, needCount: 2 },
+];
+function levelProgress(level) {
+  return store.get('pl.history', []).filter((h) => h.mode === 'rehearsal' && h.min === level.needMin && h.overall >= level.needScore && h.dur >= level.needMin * 60 * 0.9).length;
+}
+function isUnlocked(min) {
+  const level = LEVELS.find((l) => l.minutes.includes(min));
+  return !level || levelProgress(level) >= level.needCount;
+}
+if (![CONFIG.demoMinutes, ...CONFIG.rehearsalMinutes].includes(settings.minutes) || !isUnlocked(settings.minutes)) settings.minutes = DEFAULTS.minutes;
 if (!['tiktok', 'shopee'].includes(settings.skin)) settings.skin = 'tiktok';
 if (!CATEGORIES.some((c) => c.id === settings.category)) settings.category = 'skincare';
 if (!Array.isArray(settings.products) || !settings.products.length) {
@@ -123,6 +135,9 @@ if ((settings.v || 0) < 3) {
   settings.v = 3;
 }
 normalizeBasket();
+// Default shop names follow the category; a name the user typed is kept.
+const DEFAULT_SHOPS = [...CATEGORIES.map((c) => c.shop), 'ร้านผิวใสบายใจ', 'ร้านของฉัน', ''];
+if (DEFAULT_SHOPS.includes((settings.host || '').trim())) settings.host = category().shop;
 function fromCatalog(x) { return { sid: x.sid, name: x.name, price: x.price, orig: x.orig, img: '', image: x.image }; }
 function sampleProducts(catId) {
   return (CATALOG[catId] || CATALOG.skincare).map(fromCatalog);
@@ -145,6 +160,7 @@ function toastHome(text) {
 
 function renderHome() {
   $$('.js-livemax').forEach((e) => (e.textContent = CONFIG.liveMaxMinutes));
+  renderDurations();
   $$('[data-mode]').forEach((b) => {
     const on = b.dataset.mode === settings.mode;
     b.classList.toggle('is-on', on);
@@ -173,12 +189,7 @@ function renderHome() {
 
 function initHome() {
   const dur = $('#durChips');
-  [CONFIG.demoMinutes, ...CONFIG.rehearsalMinutes].forEach((m) => {
-    const b = el('button', 'chip', m === CONFIG.demoMinutes ? `ทดลอง ${m} นาที` : `${m} นาที`);
-    b.type = 'button';
-    b.dataset.value = String(m);
-    dur.append(b);
-  });
+  renderDurations();
   const grid = $('#catGrid');
   CATEGORIES.forEach((c) => {
     const b = el('button', 'cat');
@@ -194,6 +205,7 @@ function initHome() {
     const changed = settings.category !== b.dataset.cat;
     settings.category = b.dataset.cat;
     if (changed) {
+      if (DEFAULT_SHOPS.includes(settings.host.trim())) { settings.host = category().shop; $('#host').value = settings.host; }
       // sample products from other categories are swapped out; the user's own products stay
       const removed = normalizeBasket();
       if (!settings.products.some((p) => p.sid)) settings.products = [...sampleProducts(settings.category), ...settings.products].slice(0, CONFIG.maxProducts);
@@ -208,6 +220,11 @@ function initHome() {
     const c = e.target.closest('.chip');
     if (!c) return;
     const key = group.dataset.key;
+    if (key === 'minutes' && c.dataset.locked) {
+      const level = LEVELS.find((l) => l.minutes.includes(Number(c.dataset.value)));
+      toastHome(`🔒 ได้ ${level.needScore}+ คะแนนในการซ้อม ${level.needMin} นาที ${level.needCount} ครั้งเพื่อปลดล็อก (ตอนนี้ ${Math.min(levelProgress(level), level.needCount)}/${level.needCount})`);
+      return;
+    }
     settings[key] = key === 'minutes' ? Number(c.dataset.value) : c.dataset.value;
     saveSettings(); renderHome();
   }));
@@ -427,6 +444,24 @@ function loadImageFile(file, i) {
   img.src = url;
 }
 
+function renderDurations() {
+  const dur = $('#durChips');
+  dur.replaceChildren(...[CONFIG.demoMinutes, ...CONFIG.rehearsalMinutes].map((m) => {
+    const locked = !isUnlocked(m);
+    const label = m === CONFIG.demoMinutes ? `ทดลอง ${m} นาที` : m === 60 ? '1 ชั่วโมง' : `${m} นาที`;
+    const b = el('button', `chip${locked ? ' locked' : ''}`, locked ? `🔒 ${label}` : label);
+    b.type = 'button';
+    b.dataset.value = String(m);
+    if (locked) b.dataset.locked = '1';
+    return b;
+  }));
+  const next = LEVELS.find((l) => levelProgress(l) < l.needCount);
+  const note = $('#unlockNote');
+  if (note) note.textContent = next
+    ? `ปลดล็อก ${next.minutes.map((x) => (x === 60 ? '1 ชั่วโมง' : `${x} นาที`)).join(' และ ')}: ได้ ${next.needScore}+ คะแนนในการซ้อม ${next.needMin} นาที ${next.needCount} ครั้ง (ตอนนี้ ${Math.min(levelProgress(next), next.needCount)}/${next.needCount})`
+    : 'ปลดล็อกครบทุกความยาวแล้ว 🎉';
+}
+
 function renderHistory() {
   const hist = store.get('pl.history', []);
   $('#historyCard').hidden = hist.length === 0;
@@ -450,18 +485,25 @@ function renderHistory() {
 /* ---------------- briefing before the live ---------------- */
 let nextMission = null;
 const DIFF_LABEL = { easy: 'ง่าย', normal: 'ปกติ', hard: 'ยาก' };
+// One selling cycle per product: 5 minutes normally, shorter so it fits 2- and 5-minute sessions.
+const STEP_SECS = [60, 55, 50, 60, 40, 35];
+const cycleSec = (totalSec) => clamp(totalSec - 85, 60, 300);
+const durLabel = (s) => (s >= 60 ? `${Math.round(s / 6) / 10} นาที`.replace('.0 ', ' ') : `${Math.round(s)} วิ`);
 function planRows() {
   const list = products();
-  const mins = rehearsal() ? settings.minutes : 15;
+  const total = (rehearsal() ? settings.minutes : 15) * 60;
+  const cyc = cycleSec(total);
+  const k = cyc / 300;
   const rows = [['0:00–0:25', 'เปิดไลฟ์: ประโยคดึงคน + ทักทายคนที่เข้ามา']];
-  const steps = [['1 นาที', 'เล่าปัญหาลูกค้า แล้วบอกจุดเด่นที่แก้ปัญหานั้น'], ['1 นาที', 'โชว์สินค้าให้เห็นจริง (สาธิต ซูมใกล้)'], ['50 วิ', 'สร้างความเชื่อ: ยอดขาย รีวิว ประสบการณ์'],
-    ['1 นาที', 'บอกราคา: ราคาปกติ → ของแถม → ราคาไลฟ์'], ['40 วิ', 'เร่ง + ชวนกดตะกร้า บอกเบอร์สินค้า'], ['35 วิ', 'ตอบคอมเมนต์ที่ค้าง แล้วไปสินค้าถัดไป']];
-  rows.push(['ทุก 5 นาที', `วนรอบขายสินค้าทีละชิ้น: ${steps.map(([d, x]) => `${x} (${d})`).join(' → ')}`]);
-  const cycles = Math.max(1, Math.floor((mins * 60 - 85) / 300));
+  const steps = ['เล่าปัญหาลูกค้า แล้วบอกจุดเด่นที่แก้ปัญหานั้น', 'โชว์สินค้าให้เห็นจริง (สาธิต ซูมใกล้)', 'สร้างความเชื่อ: ยอดขาย รีวิว ประสบการณ์',
+    'บอกราคา: ราคาปกติ → ของแถม → ราคาไลฟ์', 'เร่ง + ชวนกดตะกร้า บอกเบอร์สินค้า', 'ตอบคอมเมนต์ที่ค้าง แล้วไปสินค้าถัดไป'];
+  rows.push([`ทุก ${durLabel(cyc)}`, `วนรอบขายสินค้าทีละชิ้น: ${steps.map((x, i) => `${x} (${durLabel(STEP_SECS[i] * k)})`).join(' → ')}`]);
+  const cycles = Math.max(1, Math.floor((total - 85) / cyc));
   for (let i = 0; i < Math.min(cycles, 6); i++) {
     const p = list[i % list.length];
-    rows.push([`${i * 5}:25–${i * 5 + 5}:25`, `ขาย “${p.name}” ราคาไลฟ์ ฿${money(num(p.price))}`]);
+    rows.push([`${fmtTime(25 + i * cyc)}–${fmtTime(25 + (i + 1) * cyc)}`, `ขาย “${p.name}” ราคาไลฟ์ ฿${money(num(p.price))}`]);
   }
+  if (cycles > 6) rows.push(['ต่อจากนั้น', 'วนขายสินค้าในตะกร้าแบบเดิมจนเกือบหมดเวลา']);
   rows.push(['นาทีสุดท้าย', 'สรุปโปรทั้งหมด นับถอยหลัง ปิดการขาย ขอบคุณผู้ชม']);
   return rows;
 }
@@ -504,6 +546,32 @@ fetch('/products/credits.json').then((r) => (r.ok ? r.json() : {})).then((j) => 
   if (!$('#home').hidden) renderBasket();
 }).catch(() => {});
 
+// Example line for a technique, written from the user's own products and category.
+function techniqueExample(key) {
+  const list = products();
+  const p = list[0] || { name: 'สินค้า', price: 0, orig: 0 };
+  const info = infoOf(p);
+  const cat = category();
+  const price = money(num(p.price));
+  const orig = num(p.orig) > num(p.price) ? money(num(p.orig)) : null;
+  switch (key) {
+    case 'hook': return info ? `${info.tagline}! วันนี้${p.name}เหลือแค่ ${price} บาท เฉพาะในไลฟ์นี้` : `วันนี้${p.name}ราคาพิเศษแค่ ${price} บาท เฉพาะในไลฟ์นี้!`;
+    case 'greet': return `สวัสดีคุณมิ้นท์ คุณบอส ยินดีต้อนรับเข้าไลฟ์ ${settings.host.trim() || cat.shop} ค่ะ`;
+    case 'poll': return cat.poll;
+    case 'demo': return info ? `ดูนะคะ ${info.demo}` : `ดูนะคะ ${cat.demo}`;
+    case 'proof': return info ? `${p.name} ${info.proof}` : 'ลูกค้าที่ซื้อไปรีวิวว่า...';
+    case 'anchor': {
+      const promo = info?.promo ? ` ${info.promo.replace(/^วันนี้\s*/, '')}` : '';
+      return orig ? `ปกติ ${orig} บาท${promo} วันนี้เหลือ ${price} บาท!` : `ราคานี้ ${price} บาท${promo} เฉพาะในไลฟ์`;
+    }
+    case 'urgency': return `ราคา ${price} บาทเหลือแค่ 20 ชิ้น หมดแล้วหมดเลย 3 2 1 กดได้เลย!`;
+    case 'cta': return `กดตะกร้าด้านล่าง เลือกเบอร์ 1 ${p.name} นะคะ`;
+    case 'answer': return info ? `คุณพลอยถามว่า “${info.faq[0][0]}” ตอบเลยค่ะ ${info.faq[0][1]}` : 'คุณพลอยถามว่าส่งฟรีไหม ส่งฟรีทั่วประเทศค่ะ';
+    case 'honest': return info ? info.avoid[0] : 'พูดจากประสบการณ์จริง ไม่ระบุผลลัพธ์เกินจริง';
+    default: return '';
+  }
+}
+
 function openBrief() {
   showScreen('brief');
   nextMission = rehearsal() ? pickMission() : null;
@@ -512,9 +580,9 @@ function openBrief() {
   mb.replaceChildren(el('span', 'm-ico', '🎯'), el('b', null, nextMission ? `ภารกิจ: ${nextMission.text}` : 'ไลฟ์จริง: ไม่มีคอมเมนต์จำลองและโค้ช จบแล้วได้คะแนนและวิดีโอ'));
   $('#briefPlan').replaceChildren(...planRows().map(([time, text]) => { const li = el('li'); li.append(el('span', 'pl-time', time), document.createTextNode(text)); return li; }));
   $('#briefProducts').replaceChildren(...products().map(productBrief));
-  $('#briefTechs').replaceChildren(...TECHNIQUES.filter(([title]) => settings.skin === 'tiktok' || !title.startsWith('พูดตามจริง')).map(([title, why, line]) => {
+  $('#briefTechs').replaceChildren(...TECHNIQUES.filter(([key]) => settings.skin === 'tiktok' || key !== 'honest').map(([key, title, why]) => {
     const li = el('li');
-    li.append(el('b', null, title), el('span', null, why), el('q', null, line));
+    li.append(el('b', null, title), el('span', null, why), el('q', null, techniqueExample(key)));
     return li;
   }));
 }
@@ -945,7 +1013,10 @@ function pickMission() {
     { type: 'answers', target: { easy: 3, normal: 5, hard: 8 }[d], label: (n) => `ตอบคำถามผู้ชมให้ได้ ${n} ข้อ` },
   ];
   const m = pick(opts);
-  if (short) m.target = Math.max(2, Math.ceil(m.target * (m.type === 'viewers' ? 0.4 : 0.35)));
+  // targets are written for 15 minutes; viewers plateau, orders and answers grow with time
+  const f = settings.minutes / 15;
+  m.target = Math.max(2, Math.round(m.target * (m.type === 'viewers' ? clamp(0.35 + 0.65 * f, 0.35, 1.3) : clamp(f, 0.25, 3))));
+  if (short) m.target = Math.max(2, Math.ceil(m.target * 0.6));
   return { ...m, text: m.label(m.target), done: false };
 }
 
@@ -994,7 +1065,9 @@ function stageFor(t) {
   if (S.flash?.active) return 'คนกำลังออก: ถามคำถามให้พิมพ์ตอบ หรือแจกโค้ดส่วนลดตอนนี้';
   if (left <= 60) return `ช่วงสุดท้าย: สรุปโปร “${info.promo || 'ราคาพิเศษในไลฟ์'}” แล้วนับถอยหลังปิดการขาย`;
   if (t < 25) return `เปิดไลฟ์: “${info.tagline || cat.talk[0]}” แล้วทักทายคนที่เข้ามา`;
-  const pos = (t - 25) % 300;
+  const cyc = cycleSec(S.limit);
+  const k = cyc / 300;
+  const pos = ((t - 25) % cyc) / k; // position on the 5-minute template
   if (pos < 60) return `เล่าปัญหาลูกค้า แล้วบอกจุดเด่น: ${info.points?.[0] || cat.talk[0]}`;
   if (pos < 115) return `โชว์สินค้า: ${info.demo || cat.demo}`;
   if (pos < 165) return `สร้างความเชื่อ: ${info.proof || 'เล่ารีวิวลูกค้าหรือประสบการณ์ตัวเอง'}`;
@@ -1866,8 +1939,10 @@ function gradeOf(n) {
 function saveHistory(r) {
   const hist = store.get('pl.history', []);
   S.prev = [...hist].reverse().find((h) => h.mode === settings.mode) || null;
-  hist.push({ ts: Date.now(), mode: settings.mode, overall: r.overall, dur: r.duration });
-  store.set('pl.history', hist.slice(-30));
+  const before = LEVELS.map((l) => levelProgress(l) >= l.needCount);
+  hist.push({ ts: Date.now(), mode: settings.mode, overall: r.overall, dur: r.duration, min: rehearsal() ? settings.minutes : null });
+  store.set('pl.history', hist.slice(-60));
+  S.unlocked = LEVELS.filter((l, i) => !before[i] && levelProgress(l) >= l.needCount).flatMap((l) => l.minutes);
 }
 
 const LOCAL_FIX = {
@@ -1889,6 +1964,7 @@ function renderResult(r, m, ai, blob) {
       : r.overall >= 50 ? 'มาถูกทางแล้ว ยังขาดหลายจุดที่ทำให้ปิดการขายได้'
         : r.overall >= 30 ? 'ยังต้องฝึกพื้นฐานการขาย ดู 3 ข้อด้านล่างก่อน'
           : 'เพิ่งเริ่มต้น ลองพูดต่อเนื่องและบอกราคาให้ชัดก่อน';
+  if (S.unlocked?.length) setTimeout(() => toastHome(`🎉 ปลดล็อกการซ้อม ${S.unlocked.map((x) => (x === 60 ? '1 ชั่วโมง' : `${x} นาที`)).join(' และ ')} แล้ว!`), 800);
   $('#deltaText').textContent = S.prev
     ? (r.overall - S.prev.overall >= 0 ? `ดีขึ้น +${r.overall - S.prev.overall} จากครั้งก่อน` : `ลดลง ${r.overall - S.prev.overall} จากครั้งก่อน`)
     : 'ครั้งแรกในโหมดนี้ เริ่มเก็บสถิติแล้ว';
