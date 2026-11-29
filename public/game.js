@@ -139,6 +139,47 @@ export function confetti(container, n = 60) {
   }
 }
 
+// Balloons that float up from the bottom.
+export function balloons(container, n = 8) {
+  if (!container || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  for (let i = 0; i < n; i++) {
+    const b = document.createElement('i');
+    b.className = 'balloon';
+    b.textContent = '🎈';
+    b.style.left = `${4 + Math.random() * 86}%`;
+    b.style.filter = `hue-rotate(${Math.round(Math.random() * 360)}deg)`;
+    b.style.animationDelay = `${Math.random() * 0.9}s`;
+    b.style.animationDuration = `${3 + Math.random() * 1.6}s`;
+    container.append(b);
+    setTimeout(() => b.remove(), 5800);
+  }
+}
+
+// Praise for a selling move, and "almost there" lines for missions.
+export const PRAISE = {
+  greet: ['ทักทายอบอุ่นมาก 👋', 'เปิดไลฟ์ได้ดี! 👋'],
+  benefit: ['จุดเด่นชัดเจน ✨', 'อธิบายเข้าใจง่าย 👍'],
+  demo: ['โชว์สินค้าเห็นภาพ! 👀', 'เดโมดีมาก 👀'],
+  proof: ['เพิ่มความน่าเชื่อถือ 💯', 'รีวิวช่วยได้เยอะ 💯'],
+  price: ['บอกราคาชัด ดีมาก! 💰', 'ราคาโดนใจ 💰'],
+  urgency: ['เร่งได้จังหวะ ⏰', 'สร้างความตื่นเต้นได้ดี ⏰'],
+  cta: ['ชวนกดตะกร้าได้ดี! 🧺', 'ปิดการขายชัดเจน 🧺'],
+  engage: ['ชวนคุยเก่งมาก 💬', 'ผู้ชมอยากคุยด้วย 💬'],
+  any: ['ทำดีมาก! 👏', 'เยี่ยมเลย! 🔥', 'ผู้ชมชอบมาก 💖', 'ปังมาก! ✨', 'มาถูกทางแล้ว 💪'],
+};
+export const NUDGE = {
+  viewers: (l, t) => `อีกแค่ ${l} คน จะมีผู้ชมครบ ${t} คน! 👥`,
+  engage: (l, t) => `อีก ${l} ครั้ง การมีส่วนร่วมจะครบ ${t}! 💬`,
+  hearts: (l, t) => `อีก ${l} หัวใจ จะครบ ${t} ดวง! 💗`,
+  orders: (l, t) => `ใกล้แล้ว! อีก ${l} ชิ้นจะขายได้ครบ ${t} ชิ้น 🛒`,
+  cta: (l) => `ชวนกดตะกร้าอีก ${l} ครั้ง ภารกิจสำเร็จ! 🧺`,
+  answers: (l) => `ตอบคำถามอีก ${l} ข้อ ก็ครบภารกิจ! ❓`,
+  names: (l) => `เรียกชื่อผู้ชมอีก ${l} คน ก็ครบ! 🙋`,
+  combo: (l, t) => `อีก ${l} คอมโบจะถึง x${t}! ❤️`,
+  superfan: (l) => `อีก ${l} ซุปเปอร์แฟนก็ครบ! 👑`,
+  tough: (l) => `ตอบผู้ซื้อหินอีก ${l} ข้อ! 🧐`,
+};
+
 // Tough-buyer questions from the product's real facts, plus haggling.
 const STOP = new Set(['ได้', 'และ', 'ไม่', 'ค่ะ', 'ครับ', 'มี', 'เป็น', 'ที่', 'ใน', 'ของ', 'แต่', 'ถ้า', 'ควร', 'ทั้ง', 'แบบ']);
 const tokens = (s) => String(s).split(/[\s,./()“”"]+/).map((x) => x.trim()).filter((x) => x.length >= 2 && !STOP.has(x));

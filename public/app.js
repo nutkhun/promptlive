@@ -3,7 +3,7 @@
 // what the host says, coaching hints and the final report; otherwise an offline engine takes over.
 import { CATEGORIES, GENERIC_QUESTIONS, CHAT, NAMES, HANDLES, MOVES, FILLERS, RULES, RIVAL_PLATFORMS } from './data.js';
 import { CATALOG, TECHNIQUES } from './catalog.js';
-import { STAGES, PASS_NEED, FEATURE_LABEL, DIFF_UNLOCK_LABEL, pickMissions, sfx, sfxInit, setMuted, confetti, toughQuestions } from './game.js';
+import { STAGES, PASS_NEED, FEATURE_LABEL, DIFF_UNLOCK_LABEL, pickMissions, sfx, sfxInit, setMuted, confetti, balloons, PRAISE, NUDGE, toughQuestions } from './game.js';
 
 let PHOTO_CREDITS = {};
 const CATALOG_BY_SID = Object.fromEntries(Object.values(CATALOG).flat().map((x) => [x.sid, x]));
@@ -944,6 +944,7 @@ function goodMoment(t, why) {
     renderCombo();
   }
   S.lastGoodAt = t;
+  if (t - S.praiseAt >= 14 && Math.random() < 0.6) { S.praiseAt = t; cheer(pick(Math.random() < 0.65 ? (PRAISE[why] || PRAISE.any) : PRAISE.any)); }
   const n = 3 + (comboOn ? Math.min(12, S.combo) : 2);
   for (let i = 0; i < n; i++) setTimeout(spawnHeart, i * 80);
   if (comboOn && S.combo % 10 === 0) { sfx.combo(); confetti($('#fx'), 30); maybeSuperfan(t, why, true); }
@@ -957,6 +958,50 @@ function renderCombo() {
   if (b.hidden) return;
   $('#comboNum').textContent = `x${S.combo}`;
   b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop');
+}
+
+// Encouragement banner in the middle of the screen, one at a time.
+function cheer(text, kind = '', valid = null) {
+  if (!rehearsal() || !S.running) return;
+  if (kind === 'big') S.cheerQ.unshift({ text, kind, valid }); else if (S.cheerQ.length < 2) S.cheerQ.push({ text, kind, valid });
+  if (!S.cheerBusy) nextCheer();
+}
+function nextCheer() {
+  let c = S.cheerQ.shift();
+  while (c && c.valid && !c.valid()) c = S.cheerQ.shift();
+  const box = $('#cheer');
+  if (!c || !S.running) { S.cheerBusy = false; box.hidden = true; return; }
+  S.cheerBusy = true;
+  box.className = `cheer ${c.kind}`;
+  box.textContent = c.text;
+  box.hidden = false;
+  void box.offsetWidth;
+  box.classList.add('show');
+  setTimeout(() => { box.classList.remove('show'); setTimeout(nextCheer, 250); }, c.kind === 'big' ? 2600 : 2000);
+}
+
+const MILESTONES = { viewers: [20, 50, 100, 200, 300, 500, 1000], orders: [1, 5, 10, 20, 30, 50, 100] };
+function checkMilestones() {
+  const val = { viewers: S.viewers, orders: S.purchases };
+  for (const k of Object.keys(MILESTONES)) {
+    const hit = MILESTONES[k].filter((m) => val[k] >= m && m > S.milestones[k]).pop();
+    if (!hit) continue;
+    S.milestones[k] = hit;
+    const text = k === 'viewers' ? `🎉 ผู้ชมทะลุ ${hit} คนแล้ว!` : hit === 1 ? '🛍️ ขายชิ้นแรกได้แล้ว! เก่งมาก' : `🛍️ ขายได้ ${hit} ชิ้นแล้ว!`;
+    cheer(text, 'big');
+    sfx.cheer();
+    balloons($('#fx'), 6);
+  }
+}
+
+// "Almost there" nudges, once per mission.
+function nudgeMissions() {
+  for (const m of S.missions || []) {
+    if (m.done || m.failed || m.end || m.flag || m.nudged || !NUDGE[m.id]) continue;
+    const left = m.target - m.progress;
+    if (left <= 0 || m.progress <= 0) continue;
+    if (left === 1 || m.progress / m.target >= 0.75) { m.nudged = true; cheer(NUDGE[m.id](left, m.target), '', () => !m.done); }
+  }
 }
 
 const SUPERFAN_MSG = {
@@ -1406,6 +1451,7 @@ function beginSession() {
     stt: 'browser', sttFails: 0,
     engagement: 0, heartsCount: 0, combo: 0, maxCombo: 0, lastGoodAt: -99, lastGoodFx: -99,
     superfans: 0, superfanAt: -99, vipAt: -99, lastBuyFx: -99, toughAnswered: 0, toughMissUntil: -1, tough: null,
+    cheerQ: [], cheerBusy: false, praiseAt: -99, milestones: { viewers: 0, orders: 0 },
   });
   setMuted(!settings.sfx || !rehearsal());
   if (hasFeature('tough') && (settings.difficulty === 'hard' || settings.difficulty === 'extreme')) S.tough = { queue: toughQuestions(infoOf(pinned()), money(num(pinned()?.price))), next: 25, cur: null };
@@ -1751,12 +1797,15 @@ function updateMissions(t) {
       changed = true;
       sfx.cheer();
       confetti($('#fx'), 50);
-      showToast(`🎯 ภารกิจสำเร็จ: ${m.text}`);
+      balloons($('#fx'), 8);
+      cheer(`🎯 ภารกิจสำเร็จ! ${m.text}`, 'big');
       const doneN = S.missions.filter((x) => x.done).length;
       if (doneN === PASS_NEED) setTimeout(() => S.running && showToast(`🏅 ผ่านภารกิจ ${PASS_NEED}/5 แล้ว! ซ้อมให้ครบเวลาเพื่อเลื่อนขั้น`), 3300);
     }
   }
   if (changed || t % 5 === 0) renderMissionChips();
+  nudgeMissions();
+  checkMilestones();
 }
 
 // End-of-session missions (score, no long silence, no prohibited words) and level progress.
@@ -2274,7 +2323,7 @@ function renderMissionResult() {
   if (mr.levelUp) {
     v.textContent = `🎉 ผ่าน ${mr.doneN}/5 ภารกิจ! เลื่อนขั้นเป็นด่าน ${mr.levelUp.to.n}: ${mr.levelUp.to.name}`;
     note.textContent = `ปลดล็อกใหม่: ${mr.levelUp.unlocked.join(' · ')}`;
-    setTimeout(() => { sfxInit(); sfx.cheer(); confetti($('#fxPage'), 120); }, 600);
+    setTimeout(() => { sfxInit(); sfx.cheer(); confetti($('#fxPage'), 120); balloons($('#fxPage'), 18); }, 600);
   } else if (mr.passed) {
     v.textContent = `🏅 ผ่าน ${mr.doneN}/5 ภารกิจ!`;
     note.textContent = !STAGES[curStage().n] ? 'คุณอยู่ด่านสูงสุดแล้ว' : !mr.fullLength ? 'จบก่อนเวลา: ต้องซ้อมให้ครบเวลาจึงจะเลื่อนขั้น' : `ต้องผ่านในการซ้อม ${minLabel(curStage().passMin)} จึงจะเลื่อนขั้นเป็นด่าน ${curStage().n + 1}`;
