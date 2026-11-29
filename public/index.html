@@ -68,6 +68,7 @@
     <div id="durationRow" class="field">
       <span class="lbl">ระยะเวลาซ้อม</span>
       <div class="chips" id="durChips" data-key="minutes"></div>
+      <p class="note" id="lengthNote"></p>
     </div>
     <p id="liveNote" class="note" hidden>กดเริ่มแล้วอัดทันที สูงสุด <b class="js-livemax">60</b> นาที กด “จบไลฟ์” ได้ทุกเมื่อ จบแล้วได้คะแนนและวิดีโอไว้โพสต์</p>
   </section>
@@ -386,7 +387,10 @@
     </div>
   </div>
 
-  <section class="card" id="missionsCard" hidden>
+  <section class="card status-result" id="missionsCard" hidden>
+    <h2>สถานะนักไลฟ์ของคุณ</h2>
+    <div class="status-badge" id="statusResult"></div>
+    <p class="note" id="statusNote"></p>
     <h2>ภารกิจรอบนี้</h2>
     <p class="headline" id="missionsVerdict"></p>
     <ul class="mlist" id="missionsList"></ul>
@@ -461,6 +465,17 @@
 </section>
 
 <!-- ============ INSTALL CARD ============ -->
+<div class="install" id="shopModal" hidden role="dialog" aria-modal="true" aria-labelledby="shopTitle">
+  <div class="install-box">
+    <span class="shop-ico" aria-hidden="true">🏪</span>
+    <b id="shopTitle">ตั้งชื่อร้านของคุณ</b>
+    <p>ชื่อร้านจะขึ้นบนหน้าจอไลฟ์ และใช้ทุกครั้งที่ซ้อม เปลี่ยนได้ภายหลังในหน้าตั้งค่า</p>
+    <input id="shopInput" maxlength="60" placeholder="เช่น ร้านผิวใสบายใจ" autocomplete="organization">
+    <p class="note" id="shopMsg"></p>
+    <button type="button" class="cta big" id="shopSave">บันทึกชื่อร้าน</button>
+  </div>
+</div>
+
 <div class="install" id="installCard" hidden role="dialog" aria-modal="true" aria-labelledby="installTitle">
   <div class="install-box">
     <img src="/icons/icon-192.png" alt="PromptLive" width="96" height="96">

@@ -35,23 +35,25 @@ Live at **https://promptlive.getworkdone.space**
   profanity, attacking competitors. The AI also catches paraphrases. Each one shows a platform warning and
   drops viewers; 3 strikes cut the live (`CONFIG.strikeLimit`). Can be turned off in setup.
 
-### Levels and missions (`public/game.js`)
-Every rehearsal draws 5 random missions (at least one audience, one sales and one skill mission), e.g. reach N
-viewers, N engagements, N orders, score 70 %+, answer N questions, no silence over 10 s. Targets scale with the
-session length, the level and the audience difficulty. Complete 3 of 5 in a full-length rehearsal of the level's
-length to move up. The 2-minute trial never levels up. Progress is stored on the device (`localStorage pl.stage`).
+### Missions, challenges and status (`public/game.js`)
+Rehearsal length is free: 2, 5, 10, 15, 30, 45 or 60 minutes, and any audience difficulty.
+Longer sessions bring more random missions (3 at 2 min up to 8 at 45-60 min) with bigger targets, and more live
+challenges: heart combo (all), superfan pop-ups (5 min+), tough buyer (15 min+, or any length on hard/extreme),
+VIP buyers (30 min+). Missions cover the audience (viewers, engagement, hearts), sales (orders, basket calls,
+flash sale), skill (score, answers, calling names, no silence, no prohibited words) and product knowledge
+(saying the product name, the prepared selling points, specs, quality/guarantee). Audience targets come down on
+harder crowds so it stays fair. Missions never change the 100-point score.
 
-| Level | Lengths | Audience | Unlocks | Pass on |
-|---|---|---|---|---|
-| 1 มือใหม่หัดไลฟ์ | 2, 5 min | easy, normal | | 5 min |
-| 2 นักขายฝึกหัด | +15 min | | heart combos | 15 min |
-| 3 นักขายตัวจริง | +30 min | +hard | superfan pop-ups, tough buyer (hard) | 30 min |
-| 4 ไลฟ์สตาร์ | +60 min | +extreme | VIP multi-piece orders | 60 min |
-| 5 ตำนานไลฟ์ | all | all | all | |
+Status comes from the overall score of the latest rehearsal: 1-40 ไลฟ์อ่อนด๋อย, 41-60 นักไลฟ์ฝึกหัด,
+61-80 จารย์ไลฟ์สดมาเอง, 81-100 โคตรเทพไลฟ์สดล้านแตก.
+
+The shop name is asked once (right after signing in, or on the first visit without sign-in), saved on the
+device and in the account, and shown on the live screen every session.
 
 Feedback: a chime and hearts when the host makes a selling move, a bell and confetti on each order, a cheer
-and confetti on missions, superfans and level-ups (sounds are synthesised; 🔔 button mutes; silent in
-Pre-record Live). The score rubric is the same at every level and difficulty, so scores stay comparable.
+and confetti on missions and status-ups (sounds are synthesised; 🔔 button mutes; silent in Pre-record Live).
+Mock viewers (offline) and the AI audience react to the product's facts and the host's latest words; coach tips
+name the exact selling point, price or question to handle next.
 
 ### Scoring (100 points)
 Built on the live-selling structure top hosts use (hook → product → trust → offer/urgency → close):

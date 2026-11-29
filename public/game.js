@@ -1,73 +1,93 @@
-// Game layer for rehearsals: levels, random missions, sound effects and confetti.
-// Missions never change the 100-point score: the score uses the same rubric at every level.
+// Game layer for rehearsals: missions, challenges, status titles, sound effects and confetti.
 
-// Pass a level by completing 3 of its 5 missions in a full session of at least `passMin` minutes.
-export const STAGES = [
-  { n: 1, name: 'มือใหม่หัดไลฟ์', minutes: [2, 5], diffs: ['easy', 'normal'], features: [], passMin: 5 },
-  { n: 2, name: 'นักขายฝึกหัด', minutes: [2, 5, 15], diffs: ['easy', 'normal'], features: ['combo'], passMin: 15 },
-  { n: 3, name: 'นักขายตัวจริง', minutes: [2, 5, 15, 30], diffs: ['easy', 'normal', 'hard'], features: ['combo', 'superfan', 'tough'], passMin: 30 },
-  { n: 4, name: 'ไลฟ์สตาร์', minutes: [2, 5, 15, 30, 60], diffs: ['easy', 'normal', 'hard', 'extreme'], features: ['combo', 'superfan', 'tough', 'vip'], passMin: 60 },
-  { n: 5, name: 'ตำนานไลฟ์', minutes: [2, 5, 15, 30, 60], diffs: ['easy', 'normal', 'hard', 'extreme'], features: ['combo', 'superfan', 'tough', 'vip'], passMin: null },
+// Rehearsal length is free to choose. Longer sessions bring more missions and more challenges.
+// Missions never change the 100-point score: the score uses the same rubric for every length and difficulty.
+export const LENGTHS = [2, 5, 10, 15, 30, 45, 60];
+export const missionCount = (minutes) => (minutes <= 2 ? 3 : minutes <= 5 ? 4 : minutes <= 10 ? 5 : minutes <= 15 ? 6 : minutes <= 30 ? 7 : 8);
+
+// Live challenges switched on by session length (the tough buyer also comes with a hard/extreme audience).
+export const CHALLENGES = [
+  { id: 'combo', minMinutes: 2, label: '❤️ คอมโบหัวใจเมื่อพูดโดนใจ' },
+  { id: 'superfan', minMinutes: 5, label: '👑 ซุปเปอร์แฟนชมคุณกลางจอ' },
+  { id: 'tough', minMinutes: 15, label: '🧐 ผู้ซื้อหินถามละเอียด', hardAny: true },
+  { id: 'vip', minMinutes: 30, label: '💎 ลูกค้า VIP สั่งทีละหลายชิ้น' },
 ];
-export const PASS_NEED = 3;
-export const FEATURE_LABEL = {
-  combo: '❤️ คอมโบหัวใจเมื่อพูดโดนใจ',
-  superfan: '👑 ซุปเปอร์แฟนชมคุณกลางจอ',
-  tough: '🧐 ผู้ซื้อหินถามละเอียด (ระดับยาก)',
-  vip: '💎 ลูกค้า VIP สั่งทีละหลายชิ้น',
-};
-export const DIFF_UNLOCK_LABEL = { hard: 'ยาก', extreme: 'นรก' };
+export const challengesFor = (minutes, diff) => CHALLENGES
+  .filter((c) => minutes >= c.minMinutes || (c.hardAny && (diff === 'hard' || diff === 'extreme')))
+  .map((c) => c.id);
 
-// Targets are written for a 15-minute level-2 "normal" session and scaled from there.
+// Status from the score of the latest rehearsal.
+export const STATUSES = [
+  { min: 81, ico: '👑', name: 'โคตรเทพไลฟ์สดล้านแตก' },
+  { min: 61, ico: '🔥', name: 'จารย์ไลฟ์สดมาเอง' },
+  { min: 41, ico: '🌱', name: 'นักไลฟ์ฝึกหัด' },
+  { min: 0, ico: '🐣', name: 'ไลฟ์อ่อนด๋อย' },
+];
+export const statusOf = (score) => STATUSES.find((x) => (Number(score) || 0) >= x.min);
+export const nextStatus = (score) => [...STATUSES].reverse().find((x) => x.min > (Number(score) || 0)) || null;
+
+// Targets are written for a 15-minute "normal" session and scaled by length.
 export const MISSION_POOL = [
   { id: 'viewers', group: 'audience', ico: '👥', base: 60, scale: 'viewers', label: (n) => `มีผู้ชมพร้อมกัน ${n} คน` },
   { id: 'engage', group: 'audience', ico: '💬', base: 100, scale: 'audience', label: (n) => `ได้การมีส่วนร่วม ${n} ครั้ง` },
   { id: 'hearts', group: 'audience', ico: '💗', base: 300, scale: 'audience', label: (n) => `ได้หัวใจ ${n} ดวง` },
   { id: 'orders', group: 'sales', ico: '🛒', base: 10, scale: 'audience', label: (n) => `มีคนซื้อ ${n} ชิ้น` },
   { id: 'cta', group: 'sales', ico: '🧺', base: 5, scale: 'host', label: (n) => `ชวนกดตะกร้า ${n} ครั้ง` },
-  { id: 'flash', group: 'sales', ico: '⚡', base: 1, scale: 'flag', label: () => 'ปิดแฟลชเซลสำเร็จ 1 ครั้ง' },
+  { id: 'flash', group: 'sales', ico: '⚡', base: 1, scale: 'flag', minMinutes: 5, label: () => 'ปิดแฟลชเซลสำเร็จ 1 ครั้ง' },
   { id: 'score', group: 'skill', ico: '🏆', base: 70, scale: 'score', end: true, label: (n) => `คะแนนรวม ${n}% ขึ้นไป` },
   { id: 'answers', group: 'skill', ico: '❓', base: 5, scale: 'host', label: (n) => `ตอบคำถามผู้ชม ${n} ข้อ` },
   { id: 'names', group: 'skill', ico: '🙋', base: 4, scale: 'host', label: (n) => `เรียกชื่อผู้ชม ${n} ครั้ง` },
   { id: 'nosilence', group: 'skill', ico: '🔇', base: 1, scale: 'flag', end: true, label: () => 'ไม่เงียบเกิน 10 วินาทีเลย' },
   { id: 'clean', group: 'skill', ico: '✅', base: 1, scale: 'flag', end: true, tiktokOnly: true, label: () => 'ไม่พูดคำต้องห้ามเลย' },
-  { id: 'combo', group: 'feature', ico: '🔥', base: 20, scale: 'combo', feature: 'combo', label: (n) => `ทำคอมโบหัวใจ x${n}` },
-  { id: 'superfan', group: 'feature', ico: '👑', base: 2, scale: 'feature', feature: 'superfan', label: (n) => `ได้ซุปเปอร์แฟน ${n} คน` },
-  { id: 'tough', group: 'feature', ico: '🧐', base: 3, scale: 'feature', feature: 'tough', hardOnly: true, label: (n) => `ตอบผู้ซื้อหินครบ ${n} ข้อ` },
+  // product knowledge: say the product's name, prepared selling points, specs and quality/guarantee
+  { id: 'pname', group: 'product', ico: '🏷️', base: 8, scale: 'host', label: (n) => `พูดชื่อสินค้า ${n} ครั้ง` },
+  { id: 'features', group: 'product', ico: '✨', base: 0, scale: 'points', needs: 'points', label: (n) => `พูดจุดเด่นที่เตรียมไว้ ${n} ข้อ` },
+  { id: 'specs', group: 'product', ico: '📐', base: 0, scale: 'specs', needs: 'specs', label: (n) => `พูดสเปก/คุณสมบัติ ${n} ข้อ` },
+  { id: 'quality', group: 'product', ico: '🛡️', base: 1, scale: 'flag', minMinutes: 5, label: () => 'พูดถึงคุณภาพ การรับประกัน หรือใบรับรอง' },
+  // challenges (only when that challenge is on for this session)
+  { id: 'combo', group: 'challenge', ico: '🔥', base: 20, scale: 'combo', feature: 'combo', minMinutes: 5, label: (n) => `ทำคอมโบหัวใจ x${n}` },
+  { id: 'superfan', group: 'challenge', ico: '👑', base: 2, scale: 'feature', feature: 'superfan', label: (n) => `ได้ซุปเปอร์แฟน ${n} คน` },
+  { id: 'tough', group: 'challenge', ico: '🧐', base: 3, scale: 'feature', feature: 'tough', label: (n) => `ตอบผู้ซื้อหินครบ ${n} ข้อ` },
 ];
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const STAGE_K = [0.8, 1, 1.15, 1.3, 1.45];
 // harder crowds come and buy less, so audience targets come down to stay fair
 const DIFF_K = { easy: 1.15, normal: 1, hard: 0.85, extreme: 0.75 };
-const SCORE_TARGET = [60, 70, 75, 80, 85];
 
-export function missionTarget(m, minutes, stage, diff) {
+export function missionTarget(m, minutes, diff, facts = {}) {
   const f = minutes / 15;
-  const sk = STAGE_K[stage - 1] || 1;
   const dk = DIFF_K[diff] || 1;
   switch (m.scale) {
-    case 'viewers': return Math.max(10, Math.round(m.base * clamp(0.4 + 0.6 * f, 0.4, 1.5) * sk * dk));
-    case 'audience': return Math.max(2, Math.round(m.base * clamp(f, 0.2, 4) * sk * dk));
-    case 'host': return Math.max(2, Math.round(m.base * clamp(f, 0.4, 4) * sk));
-    case 'combo': return Math.max(8, Math.round(m.base * clamp(0.6 + 0.4 * f, 0.6, 1.4) * sk));
+    case 'viewers': return Math.max(10, Math.round(m.base * clamp(0.4 + 0.6 * f, 0.4, 1.5) * dk));
+    case 'audience': return Math.max(2, Math.round(m.base * clamp(f, 0.2, 4) * dk));
+    case 'host': return Math.max(2, Math.round(m.base * clamp(f, 0.4, 4)));
+    case 'combo': return Math.max(8, Math.round(m.base * clamp(0.6 + 0.4 * f, 0.6, 1.4)));
     case 'feature': return Math.max(1, Math.round(m.base * clamp(f, 0.5, 3)));
-    case 'score': return SCORE_TARGET[stage - 1] || 70;
+    case 'points': return Math.min(facts.points || 0, Math.max(2, Math.round((facts.points || 0) * clamp(0.5 + 0.25 * f, 0.5, 1))));
+    case 'specs': return Math.min(facts.specs || 0, Math.max(1, Math.round((facts.specs || 0) * clamp(0.4 + 0.3 * f, 0.4, 1))));
+    case 'score': return 70;
     default: return 1;
   }
 }
 
-// Five random missions: at least one audience, one sales and one skill mission, the rest random.
-export function pickMissions({ minutes, stage, diff, skin }) {
-  const st = STAGES[stage - 1];
-  const ok = MISSION_POOL.filter((m) => (!m.feature || st.features.includes(m.feature))
-    && (!m.tiktokOnly || skin === 'tiktok') && (!m.hardOnly || diff === 'hard' || diff === 'extreme') && (m.id !== 'flash' || minutes >= 5));
+// Missions for this session: one from each group first (product, audience, sales, skill, challenge), the rest random.
+// facts = { points, specs }: how many selling points / specs the basket's products have.
+export function pickMissions({ minutes, diff, skin, facts = {} }) {
+  const on = challengesFor(minutes, diff);
+  const ok = MISSION_POOL.filter((m) => (!m.feature || on.includes(m.feature))
+    && (!m.tiktokOnly || skin === 'tiktok') && minutes >= (m.minMinutes || 0)
+    && (!m.needs || (facts[m.needs] || 0) >= (m.needs === 'points' ? 2 : 1)));
   const shuffle = (a) => a.map((x) => [Math.random(), x]).sort((p, q) => p[0] - q[0]).map((x) => x[1]);
+  const n = missionCount(minutes);
   const chosen = [];
-  for (const g of ['audience', 'sales', 'skill']) { const m = shuffle(ok.filter((x) => x.group === g))[0]; if (m) chosen.push(m); }
-  for (const m of shuffle(ok)) { if (chosen.length >= 5) break; if (!chosen.includes(m)) chosen.push(m); }
+  for (const g of ['product', 'audience', 'sales', 'skill', 'challenge']) {
+    if (chosen.length >= n) break;
+    const m = shuffle(ok.filter((x) => x.group === g))[0];
+    if (m) chosen.push(m);
+  }
+  for (const m of shuffle(ok)) { if (chosen.length >= n) break; if (!chosen.includes(m)) chosen.push(m); }
   return chosen.map((m) => {
-    const target = missionTarget(m, minutes, stage, diff);
+    const target = missionTarget(m, minutes, diff, facts);
     return { id: m.id, ico: m.ico, end: !!m.end, flag: m.scale === 'flag', target, text: m.label(target), done: false, failed: false, progress: 0 };
   });
 }
@@ -178,6 +198,9 @@ export const NUDGE = {
   combo: (l, t) => `อีก ${l} คอมโบจะถึง x${t}! ❤️`,
   superfan: (l) => `อีก ${l} ซุปเปอร์แฟนก็ครบ! 👑`,
   tough: (l) => `ตอบผู้ซื้อหินอีก ${l} ข้อ! 🧐`,
+  pname: (l) => `พูดชื่อสินค้าอีก ${l} ครั้ง คนเพิ่งเข้ามาจะได้รู้ว่าขายอะไร 🏷️`,
+  features: (l) => `พูดจุดเด่นที่เตรียมไว้อีก ${l} ข้อ! ✨`,
+  specs: (l) => `เล่าสเปกอีก ${l} ข้อ! 📐`,
 };
 
 // Tough-buyer questions from the product's real facts, plus haggling.

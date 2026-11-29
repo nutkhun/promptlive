@@ -77,7 +77,8 @@ export async function userIdFrom(request, env) {
 
 export const authEnabled = (env) => Boolean(env.GOOGLE_CLIENT_ID && env.AUTH_SECRET && env.DB);
 
-const publicUser = (u) => u && { name: u.name || '', email: u.email || '', picture: u.picture || '' };
+const publicUser = (u) => u && { name: u.name || '', email: u.email || '', picture: u.picture || '', shop: u.shop || '' };
+const cleanShop = (v) => String(v || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60);
 const parseHistory = (s) => { try { const a = JSON.parse(s || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
 
 // Only the fields the app stores, with sane ranges.
@@ -90,7 +91,7 @@ function cleanHistory(list) {
   })).filter((h) => h.ts);
 }
 
-// GET /api/me, POST /api/auth/google, POST /api/auth/logout, POST /api/progress
+// GET /api/me, POST /api/auth/google, POST /api/auth/logout, POST /api/progress, POST /api/profile
 export async function handleAuth(request, env, path) {
   if (path === '/api/me') {
     if (!authEnabled(env)) return json({ enabled: false });
@@ -120,6 +121,15 @@ export async function handleAuth(request, env, path) {
       .bind(claims.sub, String(claims.email).slice(0, 200), String(claims.name || '').slice(0, 120), String(claims.picture || '').slice(0, 500), now, now).run();
     const u = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(claims.sub).first();
     return json({ user: publicUser(u), progress: { stage: u.stage || 1, history: parseHistory(u.history) } }, 200, { 'set-cookie': await makeCookie(env, claims.sub) });
+  }
+
+  if (path === '/api/profile') {
+    const uid = await userIdFrom(request, env);
+    if (!uid) return json({ error: 'signed_out' }, 401);
+    const shop = cleanShop(body.shop);
+    if (!shop) return json({ error: 'empty' }, 400);
+    await env.DB.prepare('UPDATE users SET shop = ? WHERE id = ?').bind(shop, uid).run();
+    return json({ ok: true, shop });
   }
 
   if (path === '/api/progress') {

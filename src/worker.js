@@ -51,7 +51,7 @@ export default {
 
     // Only this site's own pages may call these endpoints.
     if (request.headers.get('origin') !== url.origin) return json({ error: 'forbidden' }, 403);
-    if (path.startsWith('/api/auth/') || path === '/api/progress') return handleAuth(request, env, path);
+    if (path.startsWith('/api/auth/') || path === '/api/progress' || path === '/api/profile') return handleAuth(request, env, path);
     if (env.AI_LIMIT) {
       const ip = request.headers.get('cf-connecting-ip') || 'unknown';
       const { success } = await env.AI_LIMIT.limit({ key: ip });
@@ -194,6 +194,12 @@ Your goals, in order:
 2. Honesty about performance. The audience mirrors the host. If the host is silent, mumbling, off-topic, or rambling with no product info, viewers get bored, confused or leave ("เงียบจัง", "ขายอะไรคะ", "ไปละ"). If the host is energetic, specific, answers questions and pushes a clear offer, viewers get excited and buy ("CF ค่ะ", "กดตะกร้าแล้ว").
 3. Training value. Questions should make the host practise (use the product facts so questions are specific, e.g. sizes, warranty, shipping, promo): price, shipping, sizes/colours/specs for the category, objections (especially on "hard" difficulty: haggling, doubt, "ร้านอื่นถูกกว่า"; on "extreme": a demanding buyer who asks many detailed follow-up questions in a row, compares with competitors and haggles hard), and repeat unanswered questions impatiently.
 
+Stay on this product and on what the host said:
+- Every comment is about the pinned product (its name, the facts given) or a direct reaction to the host's latest words. Never invent features, sizes, colours or claims the facts do not support, and never talk about a different kind of product.
+- When the host states a fact (a spec, a benefit, the price, the guarantee), react to THAT fact or ask the natural follow-up about it.
+- If the host has not said the product's name for over 60 seconds, a newcomer may ask what is being sold ("ขายอะไรอยู่คะ").
+- If the host makes a claim that contradicts the product facts, a viewer politely questions it.
+
 Rules for comments:
 - Write like real Thai live-chat: short (usually 2-12 words), casual, ค่ะ/ครับ/คะ, slang and emoji sometimes, occasional typo is fine.
 - Names: Thai nicknames (มิ้นท์, พี่ปุ้ย, เจ๊หมวย, ...) or handles (nong.ploy, golf1990). Vary them.
@@ -211,7 +217,7 @@ moves: which core selling moves the host clearly did in the latest transcript (g
 
 violations: only when check_rules is true. List claims in the LATEST transcript that break Thai FDA (อย.) advertising rules or live-commerce platform policy, including paraphrases a word list would miss. rule is one of: medical (claims to treat/cure/prevent disease, replace medicine), absolute (best/No.1/100%/guaranteed results/no side effects/"อย. รับรองปลอดภัย"), result (fast or permanent results, e.g. whiter in 7 days, lose 10 kg), offplatform (LINE, phone number, bank transfer, buying outside the app), platform (naming a rival platform listed in rival_platforms), profanity, disparage (attacking competitors). severity 2 for medical, offplatform and profanity, otherwise 1. quote = the exact words from the transcript. Only clear cases; an empty list when nothing is wrong.
 
-hint: ONE short Thai coaching line (max ~70 characters) for the teleprompter telling the host the single most valuable thing to do next, based on what is missing (e.g. "ยังไม่บอกราคาเลย ลองเทียบราคาปกติกับราคาไลฟ์", "มีคนถามไซส์ 2 รอบแล้ว ตอบก่อน", "พูดลอย ๆ ไป ลองยกตัวอย่างผลลัพธ์จริง"). Empty string if the host is doing very well and nothing is urgent.`;
+hint: ONE short Thai coaching line (max ~70 characters) for the teleprompter telling the host the single most valuable thing to do next. Make it concrete for THIS product: quote the exact unsaid selling point or spec from the list, the real price numbers, the product name, or the open question to answer - never generic advice like "พูดจุดเด่น". Examples of the style: "ยังไม่บอกราคา: ปกติ 1,590 วันนี้ 890 บาท", "ตอบคุณมิ้นท์ก่อน: ส่งฟรี 1-3 วัน", "พูดจุดเด่น: แบตอยู่ได้ 30 ชม.", "พูดชื่อสินค้าซ้ำ คนเพิ่งเข้ามาไม่รู้ว่าขายอะไร". Empty string if the host is doing very well and nothing is urgent.`;
 
 function liveSchema() {
   return {
@@ -259,6 +265,9 @@ function liveUser(b) {
     `Category: ${str(b.category, 60)}`,
     `Pinned product: ${str(b.product?.name, 120)} | live price ${str(b.product?.price, 12)} THB | normal price ${str(b.product?.orig, 12)} THB`,
     `Product facts (the truth about this product; a viewer may question the host if they contradict these or invent claims): ${str(b.facts, 1200) || '-'}`,
+    `Selling points / specs of the pinned product the host has NOT said yet: ${(b.not_said_yet || []).slice(0, 8).map((x) => str(x, 100)).join(' | ') || '(all covered)'}`,
+    `Seconds since the host last said the product's name: ${Math.round(Number(b.name_last_said_sec_ago) || 0)}`,
+    `Shop name: ${str(b.shop, 60) || '-'}`,
     `Other products in basket: ${(b.others || []).slice(0, 9).map((p) => str(p, 80)).join(', ') || '-'}`,
     `Screen: ${str(b.screen, 20)} | difficulty: ${str(b.difficulty, 10)} | elapsed: ${Math.round(b.elapsed || 0)}s`,
     `Viewers now: ${b.viewers | 0} | orders so far: ${b.purchases | 0} | comment_budget: ${b.comment_budget | 0}`,
