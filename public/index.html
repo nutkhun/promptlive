@@ -60,13 +60,14 @@
     <h2>3. ตะกร้าสินค้า</h2>
     <span class="lbl">สินค้าตัวอย่างพร้อมข้อมูลครบ (แตะเพื่อเพิ่ม/เอาออก)</span>
     <div class="catalog" id="catalogPicker"></div>
-    <p class="note">หรือเพิ่มสินค้าของคุณเอง สูงสุด 10 ชิ้น ใส่ราคาและส่วนลดเองได้ แตะรูปเพื่อเลือกรูป ถ่ายรูป หรือวางรูปที่ก๊อปไว้ (Ctrl+V / ⌘V)</p>
+    <p class="note">หรือกด “+ เพิ่มสินค้าของฉัน” ใส่รูป ราคา แล้วกด “📝 รายละเอียดสินค้า” เพื่อใส่จุดเด่น คุณสมบัติ คุณภาพ การรับประกัน และคำถามที่ลูกค้ามักถาม (สูงสุด 10 ชิ้น วางรูปที่ก๊อปไว้ได้ด้วย Ctrl+V / ⌘V)</p>
     <div class="basket" id="basket"></div>
     <div class="row">
-      <button type="button" class="ghost" id="addProduct">+ เพิ่มสินค้า</button>
+      <button type="button" class="ghost" id="addProduct">+ เพิ่มสินค้าของฉัน</button>
       <button type="button" class="ghost" id="sampleProducts">ใช้สินค้าตัวอย่างของหมวดนี้</button>
     </div>
     <input type="file" id="imgFile" accept="image/*" hidden>
+    <input type="file" id="imgMore" accept="image/*" multiple hidden>
     <input type="file" id="imgCam" accept="image/*" capture="environment" hidden>
   </section>
 
@@ -365,6 +366,13 @@
     <p class="headline" id="missionsVerdict"></p>
     <ul class="mlist" id="missionsList"></ul>
     <p class="note" id="stageNote"></p>
+  </section>
+
+  <section class="card" id="featuresCard" hidden>
+    <h2>จุดเด่นที่คุณเตรียมไว้</h2>
+    <p class="headline" id="featuresHead"></p>
+    <ul class="mlist" id="featuresList"></ul>
+    <p class="note">ดูจากคำที่ระบบได้ยิน ใช้เป็นเช็กลิสต์ ไม่ได้นำไปคิดคะแนน</p>
   </section>
 
   <section class="card caps" id="capsCard" hidden>

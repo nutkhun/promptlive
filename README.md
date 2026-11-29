@@ -22,6 +22,10 @@ Live at **https://promptlive.getworkdone.space**
   product's facts and FAQ answers
 - 10 product categories, each with its own viewer questions, reactions and objections (`public/data.js`)
 - Basket of up to 10 products: name, live price, normal price or discount %, photo (upload, camera, or paste)
+- Your own products: up to 4 photos each and a details form (selling line, features, specs, quality, certificates,
+  guarantee, shipping, promotion, reviews, how to demo, FAQ, words to avoid). The details feed the brief, the coach
+  teleprompter, the AI audience, the tough buyer and the AI report; the result shows which planned features were said
+  (a checklist only, not part of the score)
 - Host can switch the pinned product during the live (‹ › control)
 - AI coach panel: 5 mission chips, checklist of selling moves, pop-up hints
 - Flash-sale mission when the host is doing well; rescue challenge when viewers are leaving

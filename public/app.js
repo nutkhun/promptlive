@@ -7,7 +7,48 @@ import { STAGES, PASS_NEED, FEATURE_LABEL, DIFF_UNLOCK_LABEL, pickMissions, sfx,
 
 let PHOTO_CREDITS = {};
 const CATALOG_BY_SID = Object.fromEntries(Object.values(CATALOG).flat().map((x) => [x.sid, x]));
-const infoOf = (p) => (p && p.sid ? CATALOG_BY_SID[p.sid] : null);
+const infoOf = (p) => (p && p.sid ? CATALOG_BY_SID[p.sid] : ownInfo(p));
+const allImgs = (p) => [imgOf(p), ...((p && p.imgs) || [])].filter(Boolean);
+// Details the user typed for their own product (stored as plain text, parsed here).
+const INFO_FIELDS = [
+  ['tagline', 'จุดขายหลัก / สโลแกน', 'input', 'เช่น ทาครั้งเดียวอยู่ถึงเย็น ไม่ติดแมส'],
+  ['points', 'จุดเด่น / ฟีเจอร์ที่อยากพูดในไลฟ์ (บรรทัดละ 1 ข้อ)', 'area', 'เนื้อแมตต์บางเบา ไม่ตกร่อง\nติดทน 12 ชม. ไม่ติดแมส\nมี 8 เฉด เหมาะผิวคนไทย'],
+  ['specs', 'คุณสมบัติ / สเปก (หัวข้อ: รายละเอียด)', 'area', 'ปริมาณ: 3.5 กรัม\nจำนวนสี: 8 เฉด'],
+  ['quality', 'คุณภาพ / มาตรฐานการผลิต', 'input', 'เช่น ผลิตในโรงงานมาตรฐาน GMP'],
+  ['cert', 'ใบรับรอง / เลข อย. / รางวัล', 'input', 'เช่น อย. 10-1-xxxxxxxxxx, ฮาลาล, มอก.'],
+  ['guarantee', 'การรับประกัน / เปลี่ยนคืน', 'input', 'เช่น รับประกัน 1 ปี เปลี่ยนได้ใน 7 วัน'],
+  ['shipping', 'การจัดส่ง', 'input', 'เช่น ส่งฟรี 1-3 วัน เก็บเงินปลายทางได้'],
+  ['promo', 'โปรโมชันในไลฟ์', 'input', 'เช่น ซื้อ 2 ชิ้น แถมกระจกพกพา'],
+  ['proof', 'รีวิว / ยอดขาย / ความน่าเชื่อถือ', 'input', 'เช่น ขายแล้ว 5,000 ชิ้น รีวิว 4.9 ดาว'],
+  ['demo', 'วิธีโชว์สินค้าในไลฟ์', 'input', 'เช่น สวอชสีบนแขน แล้วเช็ดให้ดูว่าไม่หลุด'],
+  ['faq', 'คำถามที่ลูกค้ามักถาม (คำถาม | คำตอบ)', 'area', 'ส่งกี่วัน | 1-3 วันทำการ\nมีเก็บเงินปลายทางไหม | มีค่ะ'],
+  ['avoid', 'คำที่ห้ามพูด / ข้อควรระวัง', 'area', 'เช่น ห้ามพูดว่ารักษาสิวหายขาด'],
+];
+function ownInfo(p) {
+  const i = p && p.info;
+  if (!i) return null;
+  const s = (v) => String(v || '').trim();
+  const lines = (v) => String(v || '').split(/\n+/).map((x) => x.replace(/^[-•*\d.)\s]+/, '').trim()).filter(Boolean);
+  const pairs = (v, sep) => lines(v).map((l) => { const m = l.match(sep); return m ? [l.slice(0, m.index).trim(), l.slice(m.index + m[0].length).trim()] : [l, '']; });
+  const o = {
+    tagline: s(i.tagline), points: lines(i.points),
+    specs: pairs(i.specs, /\s*[:：|]\s*/).map(([k, v]) => (v ? [k, v] : ['คุณสมบัติ', k])),
+    quality: s(i.quality), cert: s(i.cert), guarantee: s(i.guarantee), shipping: s(i.shipping),
+    promo: s(i.promo), proof: s(i.proof), demo: s(i.demo),
+    faq: pairs(i.faq, /\s*(\||→|=>|=)\s*/).filter(([q]) => q), avoid: lines(i.avoid), own: true,
+  };
+  return Object.values(o).some((v) => (Array.isArray(v) ? v.length : v && v !== true)) ? o : null;
+}
+const infoFilled = (p) => INFO_FIELDS.filter(([k]) => String(p.info?.[k] || '').trim()).length;
+// Product facts as one line, for the AI audience and the AI report.
+function factsOf(p) {
+  const i = infoOf(p);
+  if (!i) return '';
+  return [i.tagline, ...i.points, ...i.specs.map(([k, v]) => `${k}: ${v}`),
+    i.quality && `คุณภาพ: ${i.quality}`, i.cert && `ใบรับรอง: ${i.cert}`, i.guarantee && `รับประกัน: ${i.guarantee}`,
+    i.shipping && `จัดส่ง: ${i.shipping}`, i.promo && `โปร: ${i.promo}`, i.proof && `ยอดขาย/รีวิว: ${i.proof}`,
+    ...i.faq.map(([q, a]) => (a ? `ถาม ${q} ตอบ ${a}` : '')), ...i.avoid.map((x) => `ห้าม: ${x}`)].filter(Boolean).join(' | ');
+}
 // catalog photos are used only once they exist (listed in products/credits.json)
 const imgOf = (p) => (p && (p.img || (p.sid && PHOTO_CREDITS[p.sid] ? p.image : ''))) || '';
 
@@ -16,6 +57,7 @@ const CONFIG = {
   demoMinutes: 2,
   liveMaxMinutes: 60,
   maxProducts: 10,
+  maxExtraImgs: 3,
   canvasW: 720,
   canvasH: 1280,
   videoBitsPerSecond: 2_500_000,
@@ -280,8 +322,9 @@ function initBasket() {
   renderBasket();
   $('#addProduct').addEventListener('click', () => {
     if (settings.products.length >= CONFIG.maxProducts) { toastHome(`ใส่ได้สูงสุด ${CONFIG.maxProducts} ชิ้น`); return; }
-    settings.products.push({ name: '', price: 0, orig: 0, img: '' });
+    settings.products.push({ name: '', price: 0, orig: 0, img: '', imgs: [], info: {} });
     activeItem = settings.products.length - 1;
+    openInfo.add(settings.products[activeItem]);
     saveSettings(); renderBasket();
     $(`.pitem[data-i="${activeItem}"] .pname`)?.focus();
   });
@@ -292,6 +335,7 @@ function initBasket() {
   });
   $('#imgFile').addEventListener('change', (e) => { loadImageFile(e.target.files?.[0], activeItem); e.target.value = ''; });
   $('#imgCam').addEventListener('change', (e) => { loadImageFile(e.target.files?.[0], activeItem); e.target.value = ''; });
+  $('#imgMore').addEventListener('change', (e) => { [...(e.target.files || [])].slice(0, CONFIG.maxExtraImgs + 1).forEach((f) => loadImageFile(f, activeItem, true)); e.target.value = ''; });
   // paste an image anywhere on the setup screen -> goes to the active product
   document.addEventListener('paste', (e) => {
     if ($('#home').hidden) return;
@@ -375,6 +419,7 @@ function renderBasket() {
     del.setAttribute('aria-label', `ลบสินค้าชิ้นที่ ${i + 1}`);
     del.hidden = settings.products.length <= 1;
     row.append(img, fields, del);
+    if (!p.sid) row.append(detailsEditor(p, i));
     box.append(row);
 
     const activate = () => { if (activeItem !== i) { activeItem = i; $$('.pitem').forEach((r) => r.classList.toggle('is-active', r.dataset.i === String(i))); } };
@@ -416,6 +461,55 @@ function renderBasket() {
   $('#addProduct').disabled = settings.products.length >= CONFIG.maxProducts;
 }
 
+// Everything the host wants to say about their own product: features, specs, quality, guarantee...
+const openInfo = new WeakSet();
+function detailsEditor(p, i) {
+  if (!p.info) p.info = {};
+  if (!p.imgs) p.imgs = [];
+  const d = el('details', 'pdetails');
+  d.open = openInfo.has(p);
+  d.addEventListener('toggle', () => { if (d.open) openInfo.add(p); else openInfo.delete(p); });
+  const sum = el('summary');
+  const count = () => `📝 รายละเอียดสินค้า · กรอกแล้ว ${infoFilled(p)}/${INFO_FIELDS.length}`;
+  sum.textContent = count();
+  d.append(sum, el('p', 'note', 'ใส่ข้อมูลจริงของสินค้า โค้ชจะขึ้นเป็นโน้ตบนเทเลพรอมเตอร์ ผู้ชม AI และผู้ซื้อหินจะถามจากข้อมูลนี้ และสรุปผลจะบอกว่าคุณพูดถึงจุดเด่นครบไหม'));
+  // extra photos
+  const pics = el('div', 'pd-pics');
+  const lbl = el('span', 'lbl', `รูปเพิ่มเติม (สูงสุด ${CONFIG.maxExtraImgs} รูป)`);
+  const strip = el('div', 'pd-strip');
+  p.imgs.forEach((src, k) => {
+    const t = el('span', 'pd-thumb');
+    t.style.backgroundImage = `url("${src}")`;
+    const x = el('button', null, '✕');
+    x.type = 'button';
+    x.setAttribute('aria-label', `ลบรูปที่ ${k + 2}`);
+    x.addEventListener('click', () => { p.imgs.splice(k, 1); saveSettings(); renderBasket(); });
+    t.append(x);
+    strip.append(t);
+  });
+  if (p.imgs.length < CONFIG.maxExtraImgs) {
+    const add = el('button', 'pd-add', '+ เพิ่มรูป');
+    add.type = 'button';
+    add.addEventListener('click', () => { activeItem = i; $('#imgMore').click(); });
+    strip.append(add);
+  }
+  pics.append(lbl, strip);
+  d.append(pics);
+  INFO_FIELDS.forEach(([k, label, kind, ph]) => {
+    const f = el('label', 'field');
+    f.append(el('span', null, label));
+    const inp = kind === 'area' ? el('textarea') : el('input');
+    if (kind === 'area') inp.rows = k === 'points' || k === 'faq' ? 4 : 3;
+    inp.placeholder = ph;
+    inp.maxLength = kind === 'area' ? 1200 : 200;
+    inp.value = p.info[k] || '';
+    inp.addEventListener('input', () => { p.info[k] = inp.value; sum.textContent = count(); saveSettings(); });
+    f.append(inp);
+    d.append(f);
+  });
+  return d;
+}
+
 async function pasteFromClipboard(i) {
   try {
     const items = await navigator.clipboard.read();
@@ -429,7 +523,7 @@ async function pasteFromClipboard(i) {
   }
 }
 
-function loadImageFile(file, i) {
+function loadImageFile(file, i, extra = false) {
   if (!file || !settings.products[i]) return;
   const url = URL.createObjectURL(file);
   const img = new Image();
@@ -443,7 +537,10 @@ function loadImageFile(file, i) {
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, size, size);
     ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
-    settings.products[i].img = cv.toDataURL('image/jpeg', 0.8);
+    const data = cv.toDataURL('image/jpeg', 0.8);
+    const prod = settings.products[i];
+    if (extra && prod.img) { prod.imgs = [...(prod.imgs || []), data].slice(0, CONFIG.maxExtraImgs); openInfo.add(prod); }
+    else prod.img = data;
     URL.revokeObjectURL(url);
     saveSettings(); renderBasket();
     toastHome(`ใส่รูปให้สินค้าชิ้นที่ ${i + 1} แล้ว`);
@@ -548,28 +645,35 @@ function productBrief(p, i) {
   const info = infoOf(p);
   const card = el('article', 'pbrief');
   const pic = imgOf(p);
-  if (pic) { const im = el('img'); im.src = pic; im.alt = p.name; im.onerror = () => im.remove(); card.append(im); }
-  else card.append(el('div', 'p-img', category().emoji));
+  if (pic) {
+    const side = el('div', 'pb-pics');
+    allImgs(p).forEach((src, k) => { const im = el('img', k ? 'pb-more' : ''); im.src = src; im.alt = k ? '' : p.name; im.onerror = () => im.remove(); side.append(im); });
+    card.append(side);
+  } else card.append(el('div', 'p-img', category().emoji));
   const body = el('div', 'pb-body');
   body.append(el('h3', null, `${i + 1}. ${p.name}`));
   const pr = el('div', 'pb-price', `฿${money(num(p.price))}`);
   if (num(p.orig) > num(p.price)) { pr.append(el('s', null, `฿${money(num(p.orig))}`)); pr.append(document.createTextNode(` -${Math.round((1 - num(p.price) / num(p.orig)) * 100)}%`)); }
   body.append(pr);
-  if (!info) { body.append(el('p', 'note', 'สินค้าของคุณเอง: เตรียมจุดเด่น 3 ข้อ การรับประกัน และการจัดส่งไว้พูด')); card.append(body); return card; }
-  body.append(el('p', 'pb-tag', `“${info.tagline}”`));
-  const ul = el('ul');
-  info.points.forEach((x) => ul.append(el('li', null, x)));
-  body.append(ul);
+  if (!info) { body.append(el('p', 'note', 'สินค้าของคุณเอง: กด “📝 รายละเอียดสินค้า” ในหน้าตั้งค่า ใส่จุดเด่น คุณสมบัติ การรับประกัน แล้วโค้ชและผู้ชม AI จะถามตรงกับสินค้าจริง')); card.append(body); return card; }
+  if (info.tagline) body.append(el('p', 'pb-tag', `“${info.tagline}”`));
+  if (info.points.length) {
+    const ul = el('ul');
+    info.points.forEach((x) => ul.append(el('li', null, x)));
+    body.append(ul);
+  }
   const dl = el('dl');
   const add = (k, v) => { if (v) dl.append(el('dt', null, k), el('dd', null, v)); };
   info.specs.forEach(([k, v]) => add(k, v));
   add('คุณภาพ', info.quality); add('รับประกัน', info.guarantee); add('จัดส่ง', info.shipping);
   add('โปรวันนี้', info.promo); add('ความน่าเชื่อ', info.proof); add('ใบรับรอง', info.cert); add('วิธีโชว์', info.demo);
   body.append(dl);
-  const faq = el('div', 'pb-faq');
-  faq.append(el('b', null, 'ลูกค้ามักถาม'));
-  info.faq.forEach(([q, ans]) => faq.append(el('div', null, `• ${q} → ${ans}`)));
-  body.append(faq);
+  if (info.faq.length) {
+    const faq = el('div', 'pb-faq');
+    faq.append(el('b', null, 'ลูกค้ามักถาม'));
+    info.faq.forEach(([q, ans]) => faq.append(el('div', null, `• ${q} → ${ans || 'เตรียมคำตอบไว้ด้วย'}`)));
+    body.append(faq);
+  }
   info.avoid.forEach((x) => body.append(el('div', 'pb-avoid', `⚠️ ${x}`)));
   const cr = PHOTO_CREDITS[info.sid];
   if (cr) body.append(el('div', 'pb-credit', `ภาพ: ${cr}`));
@@ -591,19 +695,19 @@ function techniqueExample(key) {
   const price = money(num(p.price));
   const orig = num(p.orig) > num(p.price) ? money(num(p.orig)) : null;
   switch (key) {
-    case 'hook': return info ? `${info.tagline}! วันนี้${p.name}เหลือแค่ ${price} บาท เฉพาะในไลฟ์นี้` : `วันนี้${p.name}ราคาพิเศษแค่ ${price} บาท เฉพาะในไลฟ์นี้!`;
+    case 'hook': return info?.tagline ? `${info.tagline}! วันนี้${p.name}เหลือแค่ ${price} บาท เฉพาะในไลฟ์นี้` : `วันนี้${p.name}ราคาพิเศษแค่ ${price} บาท เฉพาะในไลฟ์นี้!`;
     case 'greet': return `สวัสดีคุณมิ้นท์ คุณบอส ยินดีต้อนรับเข้าไลฟ์ ${settings.host.trim() || cat.shop} ค่ะ`;
     case 'poll': return cat.poll;
-    case 'demo': return info ? `ดูนะคะ ${info.demo}` : `ดูนะคะ ${cat.demo}`;
-    case 'proof': return info ? `${p.name} ${info.proof}` : 'ลูกค้าที่ซื้อไปรีวิวว่า...';
+    case 'demo': return info?.demo ? `ดูนะคะ ${info.demo}` : `ดูนะคะ ${cat.demo}`;
+    case 'proof': return info?.proof ? `${p.name} ${info.proof}` : 'ลูกค้าที่ซื้อไปรีวิวว่า...';
     case 'anchor': {
       const promo = info?.promo ? ` ${info.promo.replace(/^วันนี้\s*/, '')}` : '';
       return orig ? `ปกติ ${orig} บาท${promo} วันนี้เหลือ ${price} บาท!` : `ราคานี้ ${price} บาท${promo} เฉพาะในไลฟ์`;
     }
     case 'urgency': return `ราคา ${price} บาทเหลือแค่ 20 ชิ้น หมดแล้วหมดเลย 3 2 1 กดได้เลย!`;
     case 'cta': return `กดตะกร้าด้านล่าง เลือกเบอร์ 1 ${p.name} นะคะ`;
-    case 'answer': return info ? `คุณพลอยถามว่า “${info.faq[0][0]}” ตอบเลยค่ะ ${info.faq[0][1]}` : 'คุณพลอยถามว่าส่งฟรีไหม ส่งฟรีทั่วประเทศค่ะ';
-    case 'honest': return info ? info.avoid[0] : 'พูดจากประสบการณ์จริง ไม่ระบุผลลัพธ์เกินจริง';
+    case 'answer': return info?.faq?.[0]?.[1] ? `คุณพลอยถามว่า “${info.faq[0][0]}” ตอบเลยค่ะ ${info.faq[0][1]}` : 'คุณพลอยถามว่าส่งฟรีไหม ส่งฟรีทั่วประเทศค่ะ';
+    case 'honest': return info?.avoid?.[0] ? info.avoid[0] : 'พูดจากประสบการณ์จริง ไม่ระบุผลลัพธ์เกินจริง';
     default: return '';
   }
 }
@@ -708,8 +812,10 @@ function renderPinned() {
   S.ui.querySelectorAll('.js-orig').forEach((e) => (e.textContent = base > shown ? `฿${money(base)}.00` : ''));
   S.ui.querySelectorAll('.js-off').forEach((e) => (e.textContent = base > shown ? `-${Math.round((1 - shown / base) * 100)}%` : ''));
   S.ui.querySelectorAll('.js-pno').forEach((e) => (e.textContent = String(S.pin + 1)));
+  const pics = allImgs(p);
+  const pic = pics.length ? pics[(S.imgIdx || 0) % pics.length] : '';
   S.ui.querySelectorAll('.js-pimg').forEach((e) => {
-    e.style.backgroundImage = imgOf(p) ? `url("${imgOf(p)}")` : '';
+    e.style.backgroundImage = pic ? `url("${pic}")` : '';
     [...e.childNodes].filter((n) => n.nodeType === 3).forEach((n) => n.remove());
     if (!imgOf(p)) e.append(document.createTextNode(category().emoji));
   });
@@ -1199,13 +1305,16 @@ function renderNotes() {
   const info = infoOf(p);
   const lines = [[`🛍️ ${p?.name || 'สินค้า'} · ฿${money(num(p?.price))}${num(p?.orig) > num(p?.price) ? ` (ปกติ ฿${money(num(p?.orig))})` : ''}`, 'np-head']];
   if (info) {
-    lines.push([`“${info.tagline}”`]);
+    if (info.tagline) lines.push([`“${info.tagline}”`]);
     info.points.forEach((x) => lines.push([`• ${x}`]));
-    info.specs.slice(0, 3).forEach(([k, v]) => lines.push([`• ${k}: ${v}`]));
-    lines.push([`🛡️ ${info.guarantee}`], [`🚚 ${info.shipping}`], [`🎁 ${info.promo}`], [`⭐ ${info.proof}`]);
-    lines.push(['❓ ถ้าลูกค้าถาม', 'np-head']);
-    info.faq.forEach(([q, a]) => lines.push([`${q} → ${a}`]));
-    if (settings.skin === 'tiktok') info.avoid.forEach((x) => lines.push([`⚠️ ${x}`]));
+    info.specs.slice(0, info.own ? 6 : 3).forEach(([k, v]) => lines.push([`• ${k}: ${v}`]));
+    [['🏅', info.own && info.quality], ['📜', info.own && info.cert], ['🛡️', info.guarantee], ['🚚', info.shipping], ['🎁', info.promo], ['⭐', info.proof], ['🎬', info.own && info.demo]]
+      .forEach(([ico, v]) => { if (v) lines.push([`${ico} ${v}`]); });
+    if (info.faq.length) {
+      lines.push(['❓ ถ้าลูกค้าถาม', 'np-head']);
+      info.faq.forEach(([q, a]) => lines.push([a ? `${q} → ${a}` : `${q} → (เตรียมคำตอบ)`]));
+    }
+    if (settings.skin === 'tiktok' || info.own) info.avoid.forEach((x) => lines.push([`⚠️ ${x}`]));
   } else {
     lines.push([`ลองเปิดแบบนี้: “${cat.pitch.replace('{name}', p?.name || 'สินค้า')}”`]);
     cat.talk.forEach((x) => lines.push([`• ${x}`]));
@@ -1479,6 +1588,7 @@ function tick() {
 }
 
 function onSecond(t) {
+  if (S.lastSecond % 4 === 0 && allImgs(pinned()).length > 1) { S.imgIdx = (S.imgIdx || 0) + 1; renderPinned(); }
   const b = S.bucket;
   const talkRaw = b.aN ? b.speakN / b.aN : 0;
   S.timeline.push({
@@ -1803,7 +1913,7 @@ function updateMissions(t) {
       if (doneN === PASS_NEED) setTimeout(() => S.running && showToast(`🏅 ผ่านภารกิจ ${PASS_NEED}/5 แล้ว! ซ้อมให้ครบเวลาเพื่อเลื่อนขั้น`), 3300);
     }
   }
-  if (changed || t % 5 === 0) renderMissionChips();
+  if (changed || Math.floor(t) % 5 === 0) renderMissionChips();
   nudgeMissions();
   checkMilestones();
 }
@@ -1902,7 +2012,7 @@ async function callAi(t, newText) {
     session_id: S.sessionId,
     category: category().name,
     product: { name: p?.name, price: num(p?.price), orig: num(p?.orig) },
-    facts: (() => { const i = infoOf(p); return i ? [...i.points, ...i.specs.map(([k, v]) => `${k}: ${v}`), `รับประกัน: ${i.guarantee}`, `จัดส่ง: ${i.shipping}`, `โปร: ${i.promo}`, `ยอดขาย/รีวิว: ${i.proof}`].join(' | ') : ''; })(),
+    facts: factsOf(p),
     others: products().filter((x) => x !== p).map((x) => x.name),
     screen: settings.skin, difficulty: settings.difficulty, elapsed: t,
     viewers: S.viewers, purchases: S.purchases,
@@ -2063,7 +2173,7 @@ async function requestReport(m) {
     session_id: S.sessionId,
     mode: settings.mode, screen: settings.skin, difficulty: settings.difficulty, duration: m.D,
     category: category().name,
-    products: products().map((p) => ({ name: p.name, price: num(p.price), orig: num(p.orig) })),
+    products: products().map((p) => ({ name: p.name, price: num(p.price), orig: num(p.orig), facts: factsOf(p).slice(0, 500) })),
     metrics: {
       talk: Math.round(m.talk * 100), energy: Math.round(m.eAvg * 100), longest_silence: m.longest.len,
       silences10: m.s10, silences30: m.s30, first_speech: m.first,
@@ -2199,6 +2309,7 @@ function renderResult(r, m, ai, blob) {
         : r.overall >= 30 ? 'ยังต้องฝึกพื้นฐานการขาย ดู 3 ข้อด้านล่างก่อน'
           : 'เพิ่งเริ่มต้น ลองพูดต่อเนื่องและบอกราคาให้ชัดก่อน';
   renderMissionResult();
+  renderFeatures(m);
   $('#deltaText').textContent = S.prev
     ? (r.overall - S.prev.overall >= 0 ? `ดีขึ้น +${r.overall - S.prev.overall} จากครั้งก่อน` : `ลดลง ${r.overall - S.prev.overall} จากครั้งก่อน`)
     : 'ครั้งแรกในโหมดนี้ เริ่มเก็บสถิติแล้ว';
@@ -2305,6 +2416,29 @@ function renderResult(r, m, ai, blob) {
     pEl.append(el('time', null, fmtTime(f.t)), document.createTextNode(f.text));
     ft.append(pEl);
   });
+}
+
+// Which of the planned selling points the host actually said (for information; not part of the score).
+function featureCoverage(text) {
+  const T = String(text || '').toLowerCase().replace(/\s+/g, '');
+  return products().flatMap((p) => (infoOf(p)?.points || []).map((pt) => {
+    const toks = pt.toLowerCase().split(/[\s,./()“”"!]+/).filter((x) => x.length >= 2);
+    const hit = toks.filter((x) => T.includes(x)).length;
+    return { product: p.name, point: pt, said: toks.length > 0 && hit / toks.length >= 0.5 };
+  }));
+}
+function renderFeatures(m) {
+  const list = featureCoverage(m.text);
+  const card = $('#featuresCard');
+  card.hidden = !list.length;
+  if (!list.length) return;
+  const said = list.filter((x) => x.said).length;
+  $('#featuresHead').textContent = `พูดถึงจุดเด่นที่เตรียมไว้ ${said}/${list.length} ข้อ`;
+  $('#featuresList').replaceChildren(...list.map((x) => {
+    const li = el('li', x.said ? 'done' : 'failed');
+    li.append(el('span', null, x.said ? '✅' : '⬜'), document.createTextNode(` ${x.point}`), el('small', null, ` · ${x.product}`));
+    return li;
+  }));
 }
 
 function renderMissionResult() {

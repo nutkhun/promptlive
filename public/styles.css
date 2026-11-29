@@ -369,6 +369,25 @@ textarea { min-height: 200px; line-height: 1.65; resize: vertical; }
 .prices label { display: flex; flex-direction: column; gap: 2px; font-size: .72rem; color: var(--muted); }
 .pimg-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .pimg-actions button { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 8px; padding: 4px 9px; font-size: .78rem; }
+.pdetails { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 12px; }
+.pdetails[open] { gap: 16px; }
+.pdetails summary { cursor: pointer; font-family: var(--display); font-weight: 600; color: var(--live-ink, var(--live)); list-style: none; padding: 4px 0; }
+.pdetails summary::-webkit-details-marker { display: none; }
+.pdetails summary::after { content: ' ▾'; }
+.pdetails[open] summary::after { content: ' ▴'; }
+.pdetails .field > span { font-size: .85rem; color: var(--muted); font-weight: 500; }
+.pdetails textarea { min-height: 0; }
+.pd-pics { display: flex; flex-direction: column; gap: 6px; }
+.pd-strip { display: flex; gap: 8px; flex-wrap: wrap; }
+.pd-thumb { position: relative; width: 64px; height: 64px; border-radius: 10px; background: var(--panel2) center / cover no-repeat; border: 1px solid var(--line); }
+.pd-thumb button { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: var(--text); color: #fff; font-size: 11px; line-height: 1; }
+.pd-add { width: 64px; height: 64px; border-radius: 10px; border: 1.5px dashed var(--line); background: transparent; color: var(--muted); font-size: .78rem; }
+.pb-pics { display: flex; flex-direction: column; gap: 6px; }
+.pb-pics .pb-more { width: 56px; height: 56px; }
+.pb-pics:has(.pb-more) { display: grid; grid-template-columns: repeat(3, 56px); grid-auto-rows: auto; gap: 6px; align-content: start; }
+.pb-pics:has(.pb-more) img:first-child { grid-column: 1 / -1; width: 180px; height: 180px; }
+@media (max-width: 560px) { .pb-pics:has(.pb-more) img:first-child { width: 100%; height: auto; aspect-ratio: 1; } }
+#featuresList small { color: var(--muted); }
 .pdel { border: 0; background: transparent; color: var(--muted); font-size: 1.1rem; width: 30px; height: 30px; border-radius: 50%; }
 .ai-status { margin: 0; text-align: center; font-size: .85rem; color: var(--muted); }
 .ai-status.on { color: var(--ok); }

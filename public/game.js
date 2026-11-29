@@ -186,9 +186,10 @@ const tokens = (s) => String(s).split(/[\s,./()“”"]+/).map((x) => x.trim()).
 export function toughQuestions(info, price) {
   const qs = [];
   if (info) {
-    info.faq.forEach(([q, a]) => qs.push({ t: `${q} ตอบให้ชัดนะคะ`, k: tokens(a).slice(0, 5) }));
+    info.faq.forEach(([q, a]) => qs.push({ t: `${q} ตอบให้ชัดนะคะ`, k: tokens(a || q).slice(0, 5) }));
     info.specs.slice(0, 3).forEach(([k, v]) => qs.push({ t: `${k}เท่าไหร่คะ ขอแบบละเอียด`, k: [...tokens(v).slice(0, 3), k] }));
-    qs.push({ t: `รับประกันยังไงคะ ถ้าเสียทำยังไง`, k: [...tokens(info.guarantee).slice(0, 4), 'รับประกัน', 'เปลี่ยน', 'คืน'] });
+    qs.push({ t: `รับประกันยังไงคะ ถ้าเสียทำยังไง`, k: [...tokens(info.guarantee || '').slice(0, 4), 'รับประกัน', 'เปลี่ยน', 'คืน'] });
+    if (info.cert || info.quality) qs.push({ t: 'มีใบรับรองหรือมาตรฐานอะไรบ้างคะ ของแท้ไหม', k: [...tokens(`${info.cert || ''} ${info.quality || ''}`).slice(0, 4), 'อย', 'มาตรฐาน', 'แท้'] });
   }
   qs.push({ t: `${price} ยังแพงไป ลดได้อีกไหมคะ ถ้าซื้อ 2 ชิ้น`, k: ['ลด', 'แถม', 'โปร', 'ชิ้น', 'คุ้ม'] });
   qs.push({ t: 'ทำไมต้องซื้อร้านนี้ ร้านอื่นถูกกว่า', k: ['รับประกัน', 'ของแท้', 'แถม', 'คุณภาพ', 'รีวิว'] });

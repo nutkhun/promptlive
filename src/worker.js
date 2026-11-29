@@ -354,7 +354,7 @@ function reportUser(b) {
   return [
     `Mode: ${str(b.mode, 20)} | screen: ${str(b.screen, 20)} | difficulty: ${str(b.difficulty, 10)} | duration: ${Math.round(b.duration || 0)}s`,
     `Category: ${str(b.category, 60)}`,
-    `Products: ${(b.products || []).slice(0, 10).map((p) => `${str(p.name, 80)} (live ${str(p.price, 10)} / normal ${str(p.orig, 10)} THB)`).join('; ')}`,
+    `Products: ${(b.products || []).slice(0, 10).map((p) => `${str(p.name, 80)} (live ${str(p.price, 10)} / normal ${str(p.orig, 10)} THB)${p.facts ? ` — facts the host prepared: ${str(p.facts, 500)}` : ''}`).join('; ')}`,
     `Measured: talking ${m.talk ?? '?'}% of the time, avg voice energy ${m.energy ?? '?'}%, longest silence ${m.longest_silence ?? '?'}s, silences over 10s: ${m.silences10 ?? '?'}, over 30s: ${m.silences30 ?? '?'}, first words at ${m.first_speech ?? '?'}s, looking at camera ${m.facing ?? '?'}%, smiling ${m.smile ?? '?'}%, filler words per minute ${m.fillers_pm ?? '?'}, transcript characters per minute ${m.chars_pm ?? '?'}`,
     `Viewers: start ${b.viewers?.start ?? '?'}, peak ${b.viewers?.peak ?? '?'}, end ${b.viewers?.end ?? '?'}; orders: ${b.purchases ?? 0}`,
     `Mission: ${str(b.mission, 200)}`,
