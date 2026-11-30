@@ -296,6 +296,7 @@ function initHome() {
     if (c.dataset.locked) { toastHome(`ระดับของคุณซ้อมได้สูงสุด ${minLabel(account?.perms?.max_minutes || 60)} ต่อครั้ง (แอดมินตั้งค่าได้)`); return; }
     settings[key] = key === 'minutes' ? Number(c.dataset.value) : c.dataset.value;
     saveSettings(); renderHome();
+    if (key === 'minutes') checkCredits(settings.minutes);
   }));
   ['host', 'script'].forEach((id) => {
     const input = $('#' + id);
@@ -599,7 +600,9 @@ function renderDurations() {
   dur.replaceChildren(...LENGTHS.map((m) => {
     const label = m === CONFIG.demoMinutes ? `ทดลอง ${m} นาที` : minLabel(m);
     const locked = m > maxMin;
-    const b = el('button', `chip${locked ? ' locked' : ''}`, locked ? `🔒 ${label}` : label);
+    const short = !locked && creditShort(m) > 0;
+    const b = el('button', `chip${locked ? ' locked' : ''}${short ? ' short' : ''}`, locked ? `🔒 ${label}` : label);
+    if (short) b.title = `ต้องใช้ ${m} เครดิต`;
     b.type = 'button';
     b.dataset.value = String(m);
     if (locked) b.dataset.locked = '1';
@@ -1797,7 +1800,7 @@ async function reserveSession() {
     if (!j.unlimited && j.reserved) toastHome(`ใช้ ${j.reserved} เครดิต (เหลือ ${j.credits}) · นาทีที่ไม่ได้ใช้จะคืนให้ตอนจบ`);
     return true;
   }
-  if (j.error === 'no_credits') openBuy(`ต้องมีอย่างน้อย ${j.need} เครดิต (ตอนนี้มี ${j.credits}) · 1 เครดิต = 1 นาที`);
+  if (j.error === 'no_credits') openBuy(`ต้องมีอย่างน้อย ${j.need} เครดิต (ตอนนี้มี ${j.credits}) · 1 เครดิต = 1 นาที`, Math.max(1, (j.need || 0) - (j.credits || 0)));
   else if (j.error === 'too_long') toastHome(`ระดับของคุณซ้อมได้สูงสุด ${minLabel(j.max_minutes)} ต่อครั้ง`);
   else if (j.error === 'prerecord_off') toastHome('ไลฟ์จริง (อัดล่วงหน้า) ปิดอยู่ในตอนนี้');
   else if (j.error === 'daily_limit') toastHome(`วันนี้ซ้อมครบ ${j.daily_sessions} ครั้งแล้ว พรุ่งนี้มาต่อนะ`);
@@ -3113,14 +3116,35 @@ async function signOut() {
 }
 
 /* ---------------- credits: buy with Stripe ---------------- */
-function openBuy(reason) {
+// How many credits are missing for a session of `minutes` (0 = enough, or no credit system / unlimited).
+function creditShort(minutes) {
+  if (!authOn || !account?.perms || account.perms.unlimited) return 0;
+  return Math.max(0, minutes - (account.credits ?? 0));
+}
+// Picked a length the credits do not cover: say so, then open the buy dialog right away.
+function checkCredits(minutes) {
+  const miss = creditShort(minutes);
+  if (!miss) return true;
+  toastHome(`⚠️ เครดิตไม่พอสำหรับ ${minLabel(minutes)} · ขาดอีก ${miss} เครดิต`);
+  clearTimeout(checkCredits.t);
+  checkCredits.t = setTimeout(() => openBuy(`คุณเลือกซ้อม ${minLabel(minutes)} ต้องใช้ ${minutes} เครดิต แต่ตอนนี้มี ${account.credits ?? 0} เครดิต · เติมอีกอย่างน้อย ${miss} เครดิตเพื่อเริ่มได้เลย`, miss), 900);
+  return false;
+}
+
+function openBuy(reason, need = 0) {
   if (!account?.pricing) { toastHome('เข้าสู่ระบบก่อนเติมเครดิต'); return; }
   const p = account.pricing;
+  const box = $('#buyModal');
+  box.classList.toggle('short', need > 0);
+  $('#buyTitle').textContent = need > 0 ? 'เครดิตไม่พอ 😅' : 'เติมเครดิต';
   $('#buyReason').textContent = reason || `1 เครดิต = ซ้อม 1 นาที · เครดิตละ ${p.credit_thb} บาท`;
   $('#buyBalance').textContent = `ตอนนี้มี ${account.credits ?? 0} เครดิต`;
+  // the smallest pack that covers what is missing (or the biggest one if none does)
+  const rec = need > 0 ? (p.packs.find((n) => n >= need) ?? p.packs[p.packs.length - 1]) : null;
   $('#buyPacks').replaceChildren(...p.packs.map((n) => {
-    const b = el('button', 'pack');
+    const b = el('button', `pack${n === rec ? ' rec' : ''}${need > 0 && n < need ? ' few' : ''}`);
     b.type = 'button';
+    if (n === rec) b.append(el('em', null, 'แนะนำ'));
     b.append(el('b', null, `${n} เครดิต`), el('span', null, `฿${money(n * p.credit_thb)}`), el('small', null, `ซ้อมได้ ${minLabel(n)}`));
     b.addEventListener('click', () => checkout(n, b));
     return b;
