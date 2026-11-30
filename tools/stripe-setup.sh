@@ -17,18 +17,22 @@ stripe() { # stripe METHOD PATH [curl args...]: the key goes in a header read fr
 field() { python3 -c "import sys,json; d=json.load(sys.stdin); print($1)"; }
 
 echo "วาง Stripe Secret key แล้วกด Enter (ตัวอักษรจะไม่แสดงบนจอ)"
-echo "  รับเงินจริง: sk_live_...   ทดสอบ: sk_test_..."
+echo "  รับเงินจริง: sk_live_... หรือ rk_live_...   ทดสอบ: sk_test_... หรือ rk_test_..."
 read -rs KEY
 echo
 case "$KEY" in
-  sk_live_*) MODE="LIVE (รับเงินจริง)" ;;
-  sk_test_*) MODE="TEST (ทดสอบ)" ;;
-  *) echo "❌ คีย์ต้องขึ้นต้นด้วย sk_live_ หรือ sk_test_"; exit 1 ;;
+  sk_live_*|rk_live_*) MODE="LIVE (รับเงินจริง)" ;;
+  sk_test_*|rk_test_*) MODE="TEST (ทดสอบ)" ;;
+  mk_*|pk_*) echo "❌ นี่คือ ID หรือ Publishable key ไม่ใช่ Secret key ต้องเป็นคีย์ที่ขึ้นต้นด้วย sk_live_ หรือ rk_live_"; exit 1 ;;
+  *) echo "❌ คีย์ต้องขึ้นต้นด้วย sk_live_ / rk_live_ (หรือ sk_test_ / rk_test_)"; exit 1 ;;
 esac
 
 ACCT="$(stripe GET account)"
 if echo "$ACCT" | field '"error" in d' | grep -q True; then
-  echo "❌ คีย์ใช้ไม่ได้: $(echo "$ACCT" | field 'd["error"].get("message","")')"; exit 1
+  case "$KEY" in
+    rk_*) echo "ℹ️  คีย์แบบจำกัดสิทธิ์อ่านข้อมูลบัญชีไม่ได้ ข้ามการตรวจบัญชี"; ACCT='{"charges_enabled": true, "id": "(คีย์แบบจำกัดสิทธิ์)", "country": "-"}' ;;
+    *) echo "❌ คีย์ใช้ไม่ได้: $(echo "$ACCT" | field 'd["error"].get("message","")')"; exit 1 ;;
+  esac
 fi
 echo "บัญชี Stripe: $(echo "$ACCT" | field '(d.get("settings",{}).get("dashboard",{}).get("display_name") or d.get("business_profile",{}).get("name") or d.get("id"))') · ประเทศ $(echo "$ACCT" | field 'd.get("country")') · โหมด $MODE"
 if [ "$(echo "$ACCT" | field 'd.get("charges_enabled")')" != "True" ]; then
@@ -46,7 +50,17 @@ RESP="$(stripe POST webhook_endpoints \
   -d 'enabled_events[]=checkout.session.expired' \
   -d description="PromptLive credits")"
 WHSEC="$(echo "$RESP" | field 'd.get("secret","")')"
-if [ -z "$WHSEC" ]; then echo "❌ สร้าง webhook ไม่สำเร็จ: $(echo "$RESP" | field 'd.get("error",{}).get("message","")')"; exit 1; fi
+if [ -z "$WHSEC" ]; then
+  echo "❌ สร้าง webhook ไม่สำเร็จ: $(echo "$RESP" | field 'd.get("error",{}).get("message","")')"
+  case "$KEY" in rk_*) echo "   คีย์แบบจำกัดสิทธิ์ต้องมีสิทธิ์ Webhook Endpoints: Write และ Checkout Sessions: Write";; esac
+  exit 1
+fi
+# the app creates Checkout Sessions with this key: make sure it is allowed to
+TEST="$(stripe GET 'checkout/sessions?limit=1')"
+if echo "$TEST" | field '"error" in d' | grep -q True; then
+  echo "❌ คีย์นี้สร้างรายการชำระเงินไม่ได้: $(echo "$TEST" | field 'd["error"].get("message","")')"
+  echo "   ต้องมีสิทธิ์ Checkout Sessions: Write"; exit 1
+fi
 echo "✅ สร้าง webhook แล้ว: $HOOK"
 
 printf '%s' "$KEY" | npx wrangler secret put STRIPE_SECRET_KEY >/dev/null
