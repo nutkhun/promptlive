@@ -110,7 +110,9 @@ them to any device; each session summary records the user. Without them the app 
 - Credits: 1 credit = 1 minute = 6 THB (admin can change the price). Packs of 5/10/20/30/60. New accounts get
   2 free credits (admin setting). A session reserves its length on the server at the start; unused whole minutes
   are refunded at the end. AI calls are only accepted for the user's own live session, so credits cannot be skipped.
-- Stripe Checkout (THB). Secrets: `STRIPE_SECRET_KEY` (sk_test_... first), `STRIPE_WEBHOOK_SECRET` (whsec_...).
+- Stripe Checkout (THB). Run `bash tools/stripe-setup.sh` on the deploy machine: it asks for the secret key (sk_live_ or
+  sk_test_, hidden), checks the account, creates the webhook endpoint and saves `STRIPE_SECRET_KEY` and
+  `STRIPE_WEBHOOK_SECRET` as Worker secrets. Or set them by hand:
   Webhook endpoint: `https://promptlive.getworkdone.space/api/stripe/webhook`, events
   `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`.
   The app also confirms the payment itself when the user returns from Stripe.
