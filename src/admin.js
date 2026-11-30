@@ -1,5 +1,4 @@
 import { ROLES, addCredits } from './billing.js';
-import { authEnabled, userIdFrom } from './auth.js';
 // Admin dashboard back end: password login, settings, pricing and usage summaries.
 // The dashboard page itself lives in public/admin/ and is only served after login.
 
@@ -83,22 +82,23 @@ function safeEqual(a, b) {
   for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return r === 0;
 }
-// With Google sign-in on, the admin dashboard also needs a signed-in Google account whose role is Admin,
-// so a Creator or Seller cannot get in even if they learn the password. Until the first Admin exists
-// (first-time setup), the password alone is enough so the owner can promote their own account.
-async function adminRoleOk(request, env) {
-  if (!authEnabled(env)) return true;
-  const any = await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").first();
-  if (!any?.n) return true;
-  const uid = await userIdFrom(request, env);
-  if (!uid) return false;
-  const u = await env.DB.prepare('SELECT role FROM users WHERE id = ?').bind(uid).first();
-  return u?.role === 'admin';
+// The admin dashboard opens with the admin PIN alone (no Google sign-in needed).
+// A short PIN is guarded by a lockout: 5 wrong tries per address, or 20 overall, within the window.
+const LOCK_MS = 15 * 60e3, LOCK_PER_IP = 5, LOCK_ALL = 20;
+const isAuthed = (request, env) => passwordCookieOk(request, env);
+async function lockedOut(env, ip) {
+  try {
+    const f = await env.DB.prepare('SELECT SUM(ip = ?) AS mine, COUNT(*) AS total FROM admin_login_fail WHERE ts > ?').bind(ip, Date.now() - LOCK_MS).first();
+    return (f?.mine || 0) >= LOCK_PER_IP || (f?.total || 0) >= LOCK_ALL;
+  } catch { return false; } // table missing before the migration: fall back to the rate limit
 }
-
-async function isAuthed(request, env) {
-  if (!(await passwordCookieOk(request, env))) return false;
-  return adminRoleOk(request, env);
+async function noteFailure(env, ip) {
+  try {
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO admin_login_fail (ts, ip) VALUES (?, ?)').bind(Date.now(), ip),
+      env.DB.prepare('DELETE FROM admin_login_fail WHERE ts < ?').bind(Date.now() - 864e5),
+    ]);
+  } catch { /* table missing */ }
 }
 
 async function passwordCookieOk(request, env) {
@@ -120,7 +120,7 @@ function loginPage(message = '', status = 200) {
 <title>PromptLive Admin</title><meta name="robots" content="noindex"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600&family=Prompt:wght@600;700&display=swap"><link rel="stylesheet" href="/styles.css">
 <style>.login{max-width:380px;margin:12vh auto 0;padding:0 16px;display:flex;flex-direction:column;gap:16px}.login form{display:flex;flex-direction:column;gap:12px}.err{color:var(--bad);margin:0}</style></head>
 <body><main class="login"><div class="logo"><span class="logo-dot"></span>PromptLive Admin</div>
-<form method="post" action="/admin/login" class="card"><label class="lbl" for="pw">รหัสผ่านแอดมิน</label><input id="pw" name="password" type="password" autocomplete="current-password" required autofocus style="font:inherit;color:var(--text);background:var(--panel2);border:1.5px solid var(--line);border-radius:12px;padding:12px 14px">
+<form method="post" action="/admin/login" class="card"><label class="lbl" for="pw">รหัส PIN แอดมิน</label><input id="pw" name="password" type="password" inputmode="numeric" autocomplete="current-password" required autofocus style="font:inherit;font-size:1.6rem;letter-spacing:.5em;text-align:center;color:var(--text);background:var(--panel2);border:1.5px solid var(--line);border-radius:12px;padding:12px 14px">
 ${message ? `<p class="err">${esc(message)}</p>` : ''}<button class="cta" type="submit">เข้าสู่ระบบ</button></form></main></body></html>`,
   { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
 }
@@ -136,11 +136,12 @@ export async function handleAdmin(request, env, url) {
       if (!success) return loginPage('ลองหลายครั้งเกินไป รอสักครู่แล้วลองใหม่', 429);
     }
     if (!env.ADMIN_PASSWORD) return loginPage('ยังไม่ได้ตั้งรหัสผ่านแอดมิน (ADMIN_PASSWORD) ใน Cloudflare', 503);
+    const ip = request.headers.get('cf-connecting-ip') || '';
+    if (await lockedOut(env, ip)) return loginPage('ใส่รหัสผิดหลายครั้ง ระบบล็อกไว้ชั่วคราว ลองใหม่ใน 15 นาที', 429);
     const form = await request.formData();
-    const pw = String(form.get('password') || '');
+    const pw = String(form.get('password') || '').trim();
     const ok = safeEqual(await hmac('pw-check', pw), await hmac('pw-check', env.ADMIN_PASSWORD));
-    if (!ok) return loginPage('รหัสผ่านไม่ถูกต้อง', 401);
-    if (!(await adminRoleOk(request, env))) return loginPage('บัญชีนี้ไม่ใช่แอดมิน: เปิดแอปแล้วเข้าสู่ระบบด้วยบัญชี Google ที่เป็น Admin ก่อน แล้วกลับมาที่หน้านี้', 403);
+    if (!ok) { await noteFailure(env, ip); return loginPage('รหัสไม่ถูกต้อง', 401); }
     const exp = Date.now() + 7 * 864e5;
     const sig = await hmac(`${env.AUTH_SECRET || ""}:${env.ADMIN_PASSWORD}`, `admin:${exp}`);
     return new Response(null, { status: 303, headers: {
@@ -174,9 +175,7 @@ export async function handleAdmin(request, env, url) {
   }
 
   if (!authed) {
-    // a valid password cookie but not an Admin Google account: say why
-    const why = (await passwordCookieOk(request, env)) ? 'ต้องเข้าสู่ระบบในแอปด้วยบัญชี Google ที่เป็น Admin ก่อน' : '';
-    return path === '/admin' || path === '/admin/' || path.endsWith('.html') ? loginPage(why, why ? 403 : 200) : new Response('unauthorized', { status: 401 });
+    return path === '/admin' || path === '/admin/' || path.endsWith('.html') ? loginPage() : new Response('unauthorized', { status: 401 });
   }
   if (path === '/admin') return Response.redirect(`${url.origin}/admin/`, 302);
   const res = await env.ASSETS.fetch(request);

@@ -4,7 +4,7 @@
 import { CATEGORIES, GENERIC_QUESTIONS, CHAT, NAMES, HANDLES, MOVES, FILLERS, RULES, RIVAL_PLATFORMS } from './data.js';
 import { CATALOG, TECHNIQUES } from './catalog.js';
 import { PRO_TIPS, MISTAKES, fillTip } from './protips.js';
-import { LENGTHS, CHALLENGES, STATUSES, challengesFor, missionCount, statusOf, nextStatus, pickMissions, sfx, sfxInit, setMuted, confetti, balloons, PRAISE, NUDGE, toughQuestions } from './game.js';
+import { LENGTHS, CHALLENGES, STATUSES, challengesFor, missionCount, statusOf, nextStatus, pickMissions, sfx, sfxInit, setMuted, music, confetti, balloons, PRAISE, NUDGE, toughQuestions } from './game.js';
 
 let PHOTO_CREDITS = {};
 const CATALOG_BY_SID = Object.fromEntries(Object.values(CATALOG).flat().map((x) => [x.sid, x]));
@@ -808,7 +808,7 @@ function renderBriefTechs() {
 
 /* ---------------- screens ---------------- */
 function showScreen(id) {
-  ['signin', 'home', 'brief', 'studio', 'result', 'dash'].forEach((s) => ($('#' + s).hidden = s !== id));
+  ['signin', 'home', 'brief', 'studio', 'result', 'dash', 'review'].forEach((s) => ($('#' + s).hidden = s !== id));
   document.body.classList.toggle('in-studio', id === 'studio');
   window.scrollTo(0, 0);
 }
@@ -1131,6 +1131,7 @@ function goodMoment(t, why) {
   if (t - S.praiseAt >= 14 && Math.random() < 0.6) { S.praiseAt = t; cheer(pick(Math.random() < 0.65 ? (PRAISE[why] || PRAISE.any) : PRAISE.any)); }
   const n = 3 + (comboOn ? Math.min(12, S.combo) : 2);
   for (let i = 0; i < n; i++) setTimeout(spawnHeart, i * 80);
+  confetti($('#fx'), 8 + Math.min(16, S.combo * 2));
   if (comboOn && S.combo % 10 === 0) { sfx.combo(); confetti($('#fx'), 30); maybeSuperfan(t, why, true); bigGift(Math.min(6, 1 + S.combo / 10), t); }
   else if (comboOn && S.combo % 5 === 0) sfx.combo();
   else sfx.chime();
@@ -1155,6 +1156,23 @@ function bigGift(tier, t) {
   S.gifts += value;
   S.engagement += 3;
   S.bigGifts.push({ ico, label, by: name, t });
+}
+
+// Hype music: fades in while the host is on a roll and steps up on a long streak.
+function hypeTick(t) {
+  if (!rehearsal() || !S.running || t < 20) return;
+  const hot = S.combo >= 8 || (S.P > 0.84 && S.goodStreak >= 12) ? 2 : S.combo >= 3 || (S.P > 0.7 && S.goodStreak >= 8) ? 1 : 0;
+  if (hot > S.hype) {
+    if (S.hype === 0) cheer(pick(['🔥 ไลฟ์กำลังมาแรง! ผู้ชมอินมาก', '🎶 จังหวะดีมาก! ไปต่อเลย', '🔥 ไฟลุกแล้ว! ปังต่อเลย']));
+    else cheer(pick(['🚀 สุดยอด! ผู้ชมฟินสุด ๆ', '🎉 ปังไม่หยุด! ไลฟ์ล้านแตก']));
+    sfx.sparkle();
+    confetti($('#fx'), hot > 1 ? 50 : 30);
+    $('#hypeTag').hidden = false;
+    S.hype = hot; S.hypeAt = t; music.set(hot);
+  } else if (hot < S.hype && t - S.hypeAt > 12) {
+    S.hype = hot; S.hypeAt = t; music.set(hot);
+    $('#hypeTag').hidden = !hot;
+  }
 }
 
 function renderCombo() {
@@ -1813,7 +1831,7 @@ function beginSession() {
   Object.assign(S, {
     running: true, t0: performance.now(), timeline: [], bucket: newBucket(),
     P: 0.3, Pai: null, PaiAt: -99, boost: 0, goodStreak: 0, badStreak: 0, viewersTrend: 0,
-    pending: [], recentNames: new Set(), shoutouts: 0, gifts: 0, comments: 0, chat: [],
+    pending: [], recentNames: new Set(), shoutouts: 0, gifts: 0, comments: 0, chat: [], chatLog: [],
     fillers: 0, hints: [], lastHint: '', lastHintAt: -99, hintUntil: 0, boostAt: -99,
     ctaBoostUntil: -1, priceBoostUntil: -1, lastSecond: 0, tick: 0, lastJoinAt: -9,
     specials: [], lastSpecialEnd: -999, aiQueue: [], aiPurchases: [], aiBusy: false, aiLast: 0,
@@ -1823,7 +1841,7 @@ function beginSession() {
     engagement: 0, heartsCount: 0, combo: 0, maxCombo: 0, lastGoodAt: -99, lastGoodFx: -99,
     superfans: 0, superfanAt: -99, vipAt: -99, lastBuyFx: -99, toughAnswered: 0, toughMissUntil: -1, tough: null,
     cheerQ: [], cheerBusy: false, praiseAt: -99, milestones: { viewers: 0, orders: 0 },
-    sales: { items: 0, thb: 0, by: {} }, bigGifts: [], bigGiftAt: -99,
+    sales: { items: 0, thb: 0, by: {} }, bigGifts: [], bigGiftAt: -99, hype: 0, hypeAt: -99,
   });
   setMuted(!settings.sfx || !rehearsal());
   if (hasFeature('tough')) S.tough = { queue: toughQuestions(infoOf(pinned()), money(num(pinned()?.price))), next: 25, cur: null };
@@ -1875,6 +1893,7 @@ function onSecond(t) {
     productTurn(t);
     if (S.P > 0.75 && S.goodStreak >= 15 && t > 40 && t - S.bigGiftAt > 45) bigGift(S.P > 0.88 ? 4 : S.P > 0.8 ? 3 : 2, t);
     if (S.combo && (silenceRun() >= 6 || t - S.lastGoodAt > 30)) { S.combo = 0; renderCombo(); }
+    hypeTick(t);
     maybeSuperfan(t, null, false);
     updateMissions(t);
     localHint(t);
@@ -2023,7 +2042,10 @@ function addComment(name, text, cls, opts = {}) {
     c.append(el('span', 'cm-name', `${name}:`), tx);
   }
   pushComment(c);
-  if (!opts.host) { S.comments++; S.engagement++; S.chat.push(`${name}: ${text}`); if (S.chat.length > 30) S.chat.shift(); }
+  if (!opts.host) {
+    S.comments++; S.engagement++; S.chat.push(`${name}: ${text}`); if (S.chat.length > 30) S.chat.shift();
+    if (S.chatLog.length < 400) S.chatLog.push({ t: Math.round(elapsed()), name, text, q: cls === 'q' });
+  }
   return c;
 }
 
@@ -2259,7 +2281,9 @@ function updateSpecials(t) {
 // Anonymous session summary for the admin dashboard (no transcript, no personal data).
 function reportSession(data) {
   if (!S.sessionId) return;
-  fetch('/api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: S.sessionId, ...data }), keepalive: true }).catch(() => {});
+  const body = JSON.stringify({ id: S.sessionId, ...data });
+  // keepalive requests are capped at 64 KB; the end report with its review can be bigger
+  fetch('/api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: body.length < 60000 }).catch(() => {});
 }
 
 /* ---------------- AI director ---------------- */
@@ -2364,6 +2388,8 @@ async function endSession() {
   S.running = false;
   S.listening = false;
   clearInterval(S.timerId);
+  music.set(0);
+  $('#hypeTag').hidden = true;
   cancelAnimationFrame(S.tpRaf);
   $('#endModal').hidden = true;
   $('#processing').hidden = false;
@@ -2381,17 +2407,20 @@ async function endSession() {
   const result = computeScore(metrics, ai);
   S.missionResult = rehearsal() ? finalizeMissions(result, metrics) : null;
   const weakest = [...result.crit].filter((c) => c.score != null).sort((a, b) => a.score - b.score)[0];
+  const review = buildReview(result, metrics, ai);
+  saveReview(review);
   reportSession({
     phase: 'end', duration_sec: metrics.D, score: result.overall, score_source: result.source, peak_viewers: metrics.viewers.peak,
     purchases: metrics.purchases, questions: metrics.asked, answered: metrics.answered, violations: metrics.violations.length, suspended: !!metrics.suspended,
     stt: metrics.srOK ? S.stt : 'none',
     items: S.sales?.items || 0, sales_thb: Math.round(S.sales?.thb || 0),
     missions_done: S.missionResult?.doneN ?? null, missions_total: S.missionResult?.total ?? null,
-    advice: { headline: ai?.summary || '', fixes: fixesFor(result, ai).map((f) => f.title), strengths: ai?.strengths || [], weakest: weakest?.name || '', product: pinned()?.name || '' },
+    advice: { headline: ai?.summary || '', fixes: fixesFor(result, ai).map((f) => f.title), strengths: ai?.strengths || [], weakest: weakest?.name || '', product: pinned()?.name || '', crit: review.critScores },
+    review: authOn && account ? review : undefined,
   });
   if (blob) saveRecording(blob, result, metrics);
   setTimeout(refreshAccount, 1500);
-  saveHistory(result);
+  saveHistory(result, review);
   renderResult(result, metrics, ai, blob);
   $('#processing').hidden = true;
   showScreen('result');
@@ -2563,10 +2592,10 @@ function gradeOf(n) {
   return n >= 90 ? 'A+' : n >= 85 ? 'A' : n >= 80 ? 'B+' : n >= 70 ? 'B' : n >= 60 ? 'C+' : n >= 50 ? 'C' : n >= 40 ? 'D' : 'F';
 }
 
-function saveHistory(r) {
+function saveHistory(r, rv) {
   const hist = store.get('pl.history', []);
   S.prev = [...hist].reverse().find((h) => h.mode === settings.mode) || null;
-  hist.push({ ts: Date.now(), mode: settings.mode, overall: r.overall, dur: r.duration, min: rehearsal() ? settings.minutes : null, missions: S.missionResult?.doneN ?? null, items: S.sales?.items || 0, sales: Math.round(S.sales?.thb || 0) });
+  hist.push({ ts: rv?.ts || Date.now(), rid: rv?.id || null, crit: rv?.critScores || null, mode: settings.mode, overall: r.overall, dur: r.duration, min: rehearsal() ? settings.minutes : null, missions: S.missionResult?.doneN ?? null, items: S.sales?.items || 0, sales: Math.round(S.sales?.thb || 0) });
   store.set('pl.history', hist.slice(-60));
   pushProgress();
 }
@@ -2938,6 +2967,7 @@ async function initAuth() {
   $('#openDash').addEventListener('click', openDashboard);
   $('#openAdmin').addEventListener('click', () => { location.href = '/admin/'; });
   $('#dashBack').addEventListener('click', () => { showScreen('home'); renderHome(); });
+  $('#reviewBack').addEventListener('click', () => openDashboard());
   $('#buyClose').addEventListener('click', () => ($('#buyModal').hidden = true));
   let j = null;
   try { const r = await fetch('/api/me', { cache: 'no-store' }); j = r.ok ? await r.json() : null; } catch { j = null; }
@@ -3179,8 +3209,9 @@ async function openDashboard() {
   let data = null;
   if (authOn && account) { try { const r = await fetch('/api/dashboard', { cache: 'no-store' }); if (r.ok) data = await r.json(); } catch { /* offline */ } }
   // without an account (or offline): this device's history
-  const sessions = data ? data.sessions.map((s) => ({ ts: s.started_at, mode: s.mode, dur: s.duration_sec, score: s.score, min: s.minutes, items: s.items, sales: s.sales_thb, done: s.missions_done, total: s.missions_total, advice: s.advice }))
-    : store.get('pl.history', []).slice().reverse().map((h) => ({ ts: h.ts, mode: h.mode, dur: h.dur, score: h.overall, min: h.min, items: h.items, sales: h.sales, done: h.missions, total: null }));
+  const local = localReviews();
+  const sessions = data ? data.sessions.map((s) => ({ id: s.id, ts: s.started_at, mode: s.mode, dur: s.duration_sec, score: s.score, min: s.minutes, items: s.items, sales: s.sales_thb, done: s.missions_done, total: s.missions_total, advice: s.advice, crit: s.advice?.crit || local.find((r) => r.id === s.id)?.critScores || null, review: Boolean(s.has_review) || local.some((r) => r.id === s.id) }))
+    : store.get('pl.history', []).slice().reverse().map((h) => ({ id: h.rid, ts: h.ts, mode: h.mode, dur: h.dur, score: h.overall, min: h.min, items: h.items, sales: h.sales, done: h.missions, total: null, crit: h.crit || null, review: local.some((r) => r.ts === h.ts) }));
   renderDashboard(data, sessions);
 }
 
@@ -3226,7 +3257,8 @@ function renderDashboard(data, sessions) {
   [['ซ้อม/ไลฟ์ทั้งหมด', `${d.count} ครั้ง`], ['เวลารวม', fmtDur(d.secs)], ['คะแนนเฉลี่ย', d.avg || '-'], ['คะแนนสูงสุด', d.best || '-'],
     ['ขายได้รวม', `${d.items} ชิ้น`], ['ยอดขายรวม', `฿${money(d.sales)}`], ['พัฒนาการ', scores.length >= 4 ? `${d.improve >= 0 ? '+' : ''}${d.improve} คะแนน` : 'ซ้อมอีกนิด']]
     .forEach(([k, v]) => { const w = el('div'); w.append(el('dt', null, k), el('dd', null, String(v))); grid.append(w); });
-  card('ผลงานของคุณ', grid, scoreChart(scores));
+  card('ผลงานของคุณ', grid);
+  card('พัฒนาการของคุณ', ...progressVisuals(sessions, reh, scores));
   // badges
   const bl = el('ul', 'badges');
   BADGES.forEach(([, ico, label, test]) => { const li = el('li', test(d) ? 'on' : ''); li.append(el('span', null, ico), el('small', null, label)); bl.append(li); });
@@ -3244,13 +3276,21 @@ function renderDashboard(data, sessions) {
   card('คำแนะนำจาก AI', ...advKids);
   // sessions
   const sl = el('ul', 'dash-list');
-  sessions.slice(0, 25).forEach((s) => {
-    const li = el('li');
+  sessions.slice(0, 40).forEach((s) => {
+    const li = el('li', s.review ? 'has-review' : '');
     const ss = s.score != null ? statusOf(s.score) : null;
-    li.append(el('span', null, `${fmtDate(s.ts)} · ${s.mode === 'live' ? 'ไลฟ์จริง' : 'ซ้อม'} ${fmtDur(s.dur)}${s.items ? ` · ขาย ${s.items} ชิ้น` : ''}${s.total ? ` · ภารกิจ ${s.done ?? 0}/${s.total}` : ''}`), el('b', null, s.score != null ? `${ss.ico} ${s.score}` : '-'));
+    const info = el('span', null, `${fmtDate(s.ts)} · ${s.mode === 'live' ? 'ไลฟ์จริง' : 'ซ้อม'} ${fmtDur(s.dur)}${s.items ? ` · ขาย ${s.items} ชิ้น` : ''}${s.total ? ` · ภารกิจ ${s.done ?? 0}/${s.total}` : ''}`);
+    li.append(info, el('b', null, s.score != null ? `${ss.ico} ${s.score}` : '-'));
+    if (s.review) {
+      const open = el('button', 'ghost small', 'ดูผล ›');
+      open.type = 'button';
+      open.setAttribute('aria-label', `ดูผลการซ้อม ${fmtDate(s.ts)}`);
+      open.addEventListener('click', () => openReview(s));
+      li.append(open);
+    }
     sl.append(li);
   });
-  card('ประวัติการซ้อม', sessions.length ? sl : el('p', 'note', 'ยังไม่มีประวัติ'));
+  card('ประวัติการซ้อม', sessions.length ? el('p', 'note', 'กด “ดูผล” เพื่อย้อนดูคะแนน คอมเมนต์ผู้ชม และคำแนะนำของโค้ชในรอบนั้น') : el('p', 'note', 'ยังไม่มีประวัติ'), ...(sessions.length ? [sl] : []));
   // recordings on this device
   const rc = card('วิดีโอในเครื่องนี้', el('p', 'note', 'วิดีโอซ้อมและไลฟ์จริงเก็บไว้ในเบราว์เซอร์ของเครื่องนี้ (ล่าสุด 15 รายการ) ดาวน์โหลดเก็บไว้ได้เลย'));
   const rl = el('ul', 'dash-list rec-list');
@@ -3288,11 +3328,213 @@ function scoreChart(scores) {
   const y = (v) => pt + (1 - (v - lo) / Math.max(10, hi - lo)) * (H - pt - pb);
   const pts = scores.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
   const grid = [20, 40, 60, 80, 100].filter((g) => g >= lo && g <= hi).map((g) => `<line x1="${pl}" x2="${W - pr}" y1="${y(g)}" y2="${y(g)}" class="g"/><text x="${pl - 6}" y="${y(g) + 4}" text-anchor="end">${g}</text>`).join('');
+  const bands = [[0, 40, 'b1'], [40, 60, 'b2'], [60, 80, 'b3'], [80, 100, 'b4']].filter(([a, b]) => b > lo && a < hi)
+    .map(([a, b, c]) => { const top = y(Math.min(b, hi)), bot = y(Math.max(a, lo)); return `<rect x="${pl}" y="${top.toFixed(1)}" width="${W - pl - pr}" height="${(bot - top).toFixed(1)}" class="${c}"/>`; }).join('');
   const dots = scores.map((v, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="${i === n - 1 ? 5 : 3}"/>`).join('');
   const last = `<text x="${x(n - 1) - 8}" y="${y(scores[n - 1]) - 9}" text-anchor="end" class="lbl">${scores[n - 1]}</text>`;
   const wrap = el('div', 'spark score-chart');
-  wrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="กราฟคะแนนการซ้อมแต่ละครั้ง">${grid}<polyline points="${pts}"/>${dots}${last}</svg>`;
+  wrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="กราฟคะแนนการซ้อมแต่ละครั้ง">${bands}${grid}<polyline points="${pts}"/>${dots}${last}</svg>`;
   return wrap;
+}
+
+/* ---------------- progress visuals on the dashboard ---------------- */
+function progressVisuals(sessions, reh, scores) {
+  const out = [];
+  // 1. score line with status bands + how far to the next status
+  const last = scores[scores.length - 1];
+  if (last != null) {
+    const nx = nextStatus(last);
+    const st = statusOf(last);
+    out.push(el('p', 'prog-next', nx ? `${st.ico} ตอนนี้ “${st.name}” · อีก ${nx.min - last} คะแนนจะเป็น ${nx.ico} “${nx.name}”` : `${st.ico} สถานะสูงสุดแล้ว! รักษาฟอร์มไว้`));
+  }
+  out.push(el('h3', 'sub', 'คะแนนรวมแต่ละครั้ง'), scoreChart(scores));
+  if (scores.length >= 2) {
+    const legend = el('ul', 'band-legend');
+    [['b4', '81–100 โคตรเทพ'], ['b3', '61–80 จารย์'], ['b2', '41–60 ฝึกหัด'], ['b1', '0–40 อ่อนด๋อย']].forEach(([c, t]) => legend.append(el('li', c, t)));
+    out.push(legend);
+  }
+  // 2. each skill: first vs latest, with a mini trend line
+  const withCrit = reh.filter((s) => s.crit && Object.keys(s.crit).length).slice().reverse();
+  out.push(el('h3', 'sub', 'แต่ละด้านพัฒนาไปแค่ไหน'));
+  if (withCrit.length) {
+    const ul = el('ul', 'skill-prog');
+    CRITERIA.forEach((c) => {
+      const ser = withCrit.map((s) => s.crit[c.key]).filter((v) => Number.isFinite(v));
+      if (!ser.length) return;
+      const now = ser[ser.length - 1];
+      const first = avg(ser.slice(0, Math.min(3, Math.max(1, ser.length - 1))));
+      const delta = ser.length >= 2 ? Math.round((now - first) * 10) / 10 : null;
+      const li = el('li', now < 4 ? 'lo' : now < 7 ? 'mid' : 'hi');
+      const top = el('div', 'sp-top');
+      top.append(el('span', 'sp-name', c.name), el('b', null, `${now}/10`));
+      if (delta != null) top.append(el('em', delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat', delta > 0 ? `▲ ${delta}` : delta < 0 ? `▼ ${Math.abs(delta)}` : '•'));
+      const bar = el('div', 'bar');
+      const fill = el('i');
+      fill.style.width = `${now * 10}%`;
+      bar.append(fill);
+      if (ser.length >= 2) { const mk = el('span', 'was'); mk.style.left = `${first * 10}%`; mk.title = 'ช่วงแรก'; bar.append(mk); }
+      li.append(top, bar);
+      if (ser.length >= 3) li.append(miniLine(ser, 10));
+      ul.append(li);
+    });
+    out.push(ul, el('p', 'note', withCrit.length >= 2 ? 'แถบ = คะแนนล่าสุด · ขีดดำ = ช่วงแรกที่เริ่มซ้อม' : 'ซ้อมอีกครั้งเพื่อเทียบว่าแต่ละด้านดีขึ้นแค่ไหน'));
+  } else out.push(el('p', 'note', 'ซ้อมให้จบสักรอบ แล้วคะแนนแต่ละด้านจะขึ้นตรงนี้'));
+  // 3. sales per session
+  const sal = reh.slice(0, 12).reverse();
+  if (sal.some((s) => s.sales)) out.push(el('h3', 'sub', 'ยอดขายแต่ละครั้ง (บาท)'), barChart(sal.map((s) => s.sales || 0), sal.map((s) => new Date(s.ts).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })), (v) => `฿${money(v)}`));
+  // 4. minutes practised per week (last 8 weeks)
+  const wk = Array(8).fill(0);
+  const weekMs = 7 * 864e5;
+  const start = Date.now() - 8 * weekMs;
+  sessions.forEach((s) => { if (s.ts > start) wk[Math.min(7, Math.floor((s.ts - start) / weekMs))] += Math.round((s.dur || 0) / 60); });
+  if (wk.some(Boolean)) out.push(el('h3', 'sub', 'นาทีที่ซ้อมต่อสัปดาห์'), barChart(wk, wk.map((_, i) => (i === 7 ? 'สัปดาห์นี้' : `-${7 - i}`)), (v) => `${v} นาที`));
+  return out;
+}
+
+function miniLine(ser, max) {
+  const W = 120, H = 26, n = ser.length;
+  const pts = ser.map((v, i) => `${((i / (n - 1)) * (W - 6) + 3).toFixed(1)},${(H - 3 - (v / max) * (H - 6)).toFixed(1)}`).join(' ');
+  const w = el('div', 'spark mini-line');
+  w.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}" vector-effect="non-scaling-stroke"/></svg>`;
+  return w;
+}
+
+function barChart(vals, labels, fmt) {
+  const W = 320, H = 110, pb = 18, pt = 16, n = vals.length, max = Math.max(1, ...vals);
+  const bw = (W / n) * 0.62;
+  const bars = vals.map((v, i) => {
+    const cx = (i + 0.5) * (W / n), h = (v / max) * (H - pb - pt);
+    return `<rect x="${(cx - bw / 2).toFixed(1)}" y="${(H - pb - h).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(v ? 2 : 0, h).toFixed(1)}" rx="3" class="${i === n - 1 ? 'last' : ''}"><title>${labels[i]}: ${fmt(v)}</title></rect>`
+      + (n <= 8 || i % 2 === n % 2 ? `<text x="${cx.toFixed(1)}" y="${H - 4}" text-anchor="middle">${labels[i]}</text>` : '');
+  }).join('');
+  const w = el('div', 'spark bar-chart');
+  w.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${labels.map((l, i) => `${l} ${fmt(vals[i])}`).join(', ')}">${bars}<text x="${W - 2}" y="11" text-anchor="end" class="lbl">สูงสุด ${fmt(max)}</text></svg>`;
+  return w;
+}
+
+/* ---------------- saved reviews: reopen any past session's feedback ---------------- */
+function buildReview(r, m, ai) {
+  const qs = new Map((S.pending || []).map((q) => [`${q.by}|${q.text}`, q.answered]));
+  const p = products()[0] || { name: 'สินค้า', price: 0, orig: 0 };
+  return {
+    v: 1, ts: Date.now(), id: S.sessionId || null, mode: settings.mode, minutes: rehearsal() ? settings.minutes : null, dur: r.duration,
+    skin: settings.skin, diff: settings.difficulty, cat: category().name, products: products().map((x) => x.name).slice(0, 6),
+    score: r.overall, grade: gradeOf(r.overall), source: r.source, caps: r.caps || [],
+    crit: r.crit.map((c) => ({ key: c.key, name: c.name, weight: c.weight, score: c.score, reason: c.reason || '', quote: c.quote || '' })),
+    critScores: Object.fromEntries(r.crit.filter((c) => c.score != null).map((c) => [c.key, c.score])),
+    summary: ai?.summary || '', strengths: ai?.strengths || [], hook: ai?.better_hook || '',
+    fixes: fixesFor(r, ai, p).slice(0, 3).map((f) => ({ title: f.title || '', why: f.why || '', say: f.say_this || '' })),
+    sales: { items: S.sales?.items || 0, thb: Math.round(S.sales?.thb || 0), by: Object.entries(S.sales?.by || {}).map(([n, v]) => [n, v.qty, Math.round(v.thb)]) },
+    missions: (S.missions || []).map((x) => ({ ico: x.ico, text: x.text, done: !!x.done })),
+    out: { peak: m.viewers?.peak || 0, end: m.viewers?.end || 0, buys: m.purchases || 0, answered: m.answered || 0, asked: m.asked || 0, combo: S.maxCombo || 0, gifts: S.gifts || 0 },
+    violations: (m.violations || []).slice(0, 20).map((v) => ({ t: Math.round(v.t), word: v.word, label: v.label, fix: v.fix })),
+    hints: (S.hints || []).slice(0, 120).map((h) => ({ t: Math.round(h.t), text: h.text, src: h.source })),
+    chat: (S.chatLog || []).map((c) => ({ ...c, ok: c.q ? Boolean(qs.get(`${c.name}|${c.text}`)) : undefined })),
+    said: (S.finals || []).slice(0, 300).map((f) => ({ t: Math.round(f.t), text: f.text })),
+  };
+}
+function localReviews() { return store.get('pl.reviews', []); }
+function saveReview(rv) {
+  let list = [...localReviews().filter((x) => x.ts !== rv.ts), rv].slice(-20);
+  // the browser has ~5 MB: drop the oldest reviews until it fits
+  while (list.length && !store.set('pl.reviews', list)) list = list.slice(1);
+}
+
+async function openReview(s) {
+  let rv = localReviews().find((r) => (s.id && r.id === s.id) || r.ts === s.ts) || null;
+  if (!rv && s.id && authOn && account) {
+    showScreen('review');
+    $('#reviewBody').replaceChildren(el('p', 'note', 'กำลังโหลด...'));
+    try { const r = await fetch(`/api/session/review?id=${encodeURIComponent(s.id)}`, { cache: 'no-store' }); if (r.ok) rv = await r.json(); } catch { /* offline */ }
+  }
+  showScreen('review');
+  if (!rv) { $('#reviewBody').replaceChildren(el('section', 'card', 'ไม่พบรายละเอียดของรอบนี้ (รอบที่ซ้อมก่อนมีฟีเจอร์นี้จะมีแค่คะแนน)')); return; }
+  renderReview(rv);
+}
+
+function renderReview(rv) {
+  const cards = [];
+  const card = (title, ...kids) => { const c = el('section', 'card'); if (title) c.append(el('h2', null, title)); c.append(...kids); cards.push(c); return c; };
+  const st = statusOf(rv.score);
+  const head = el('div', 'rv-head');
+  const sc = el('div', 'rv-score');
+  sc.append(el('b', null, String(rv.score)), el('small', null, `เกรด ${rv.grade}`));
+  const meta = el('div');
+  meta.append(el('div', 'status-badge', `${st.ico} ${st.name}`),
+    el('p', 'note', `${fmtDate(rv.ts)} · ${rv.mode === 'live' ? 'ไลฟ์จริง' : 'ซ้อม'} ${fmtTime(rv.dur || 0)} · ${rv.cat || ''}`),
+    el('p', 'note', (rv.products || []).join(', ')));
+  head.append(sc, meta);
+  card(null, head);
+  if (rv.missions?.length) {
+    const ul = el('ul', 'mlist');
+    rv.missions.forEach((x) => ul.append(el('li', x.done ? 'done' : 'fail', `${x.done ? '✅' : '⬜'} ${x.ico || ''} ${x.text}`)));
+    card(`ภารกิจ ${rv.missions.filter((x) => x.done).length}/${rv.missions.length}`, ul);
+  }
+  if (rv.mode !== 'live') {
+    const dl = el('dl', 'outcomes');
+    [['ขายได้', `${rv.sales?.items || 0} ชิ้น`], ['ยอดขาย', `฿${money(rv.sales?.thb || 0)}`], ['ผู้ชมสูงสุด', String(rv.out?.peak || 0)], ['ตอบคำถาม', `${rv.out?.answered || 0}/${rv.out?.asked || 0}`], ['คอมโบสูงสุด', `x${rv.out?.combo || 0}`], ['ของขวัญ', `${rv.out?.gifts || 0} เหรียญ`]]
+      .forEach(([k, v]) => { const w = el('div'); w.append(el('dt', null, k), el('dd', null, v)); dl.append(w); });
+    card('ผลลัพธ์ในไลฟ์', dl);
+  }
+  const crit = el('ul', 'crit');
+  (rv.crit || []).forEach((c) => {
+    const li = el('li', c.score == null ? 'na' : c.score < 4 ? 'lo' : c.score < 7 ? 'mid' : 'hi');
+    const pts = c.score == null ? null : Math.round(c.score / 10 * c.weight * 10) / 10;
+    li.append(el('span', 'c-name', c.name), el('span', 'c-score', pts == null ? `ไม่ได้วัด · 0/${c.weight}` : `${pts}/${c.weight}`));
+    const bar = el('div', 'bar'); const fill = el('i'); fill.style.width = c.score == null ? '0%' : `${c.score * 10}%`; bar.append(fill);
+    li.append(bar, el('small', null, c.reason || ''));
+    if (c.quote) li.append(el('span', 'quote', `“${c.quote}”`));
+    crit.append(li);
+  });
+  card('คะแนนแต่ละด้าน', crit);
+  if (rv.summary || rv.strengths?.length || rv.hook) {
+    const kids = [];
+    if (rv.summary) kids.push(el('p', 'headline', rv.summary));
+    if (rv.strengths?.length) { const ul = el('ul', 'bullets'); rv.strengths.forEach((x) => ul.append(el('li', null, x))); kids.push(el('h3', 'sub', 'ทำได้ดี'), ul); }
+    if (rv.hook) kids.push(el('h3', 'sub', 'ลองเปิดไลฟ์แบบนี้'), el('blockquote', 'say', rv.hook));
+    card('โค้ช AI สรุปให้', ...kids);
+  }
+  if (rv.fixes?.length) {
+    const ol = el('ol', 'fixes');
+    rv.fixes.forEach((f) => { const li = el('li'); li.append(el('b', null, f.title)); if (f.why) li.append(el('p', null, f.why)); if (f.say) li.append(el('blockquote', 'say', `ลองพูด: “${f.say}”`)); ol.append(li); });
+    card('เรื่องที่ควรแก้', ol);
+  }
+  if (rv.hints?.length) {
+    const ul = el('ul', 'rv-timeline');
+    rv.hints.forEach((h) => { const li = el('li'); li.append(el('time', null, fmtTime(h.t)), el('span', 'src', h.src === 'ai' ? 'AI' : h.src === 'pro' ? 'มือโปร' : h.src === 'rule' ? 'กฎ' : 'โค้ช'), el('span', null, h.text)); ul.append(li); });
+    card(`คำแนะนำระหว่างไลฟ์ (${rv.hints.length})`, ul);
+  }
+  if (rv.chat?.length) {
+    const qs = rv.chat.filter((c) => c.q);
+    const ul = el('ul', 'rv-chat');
+    rv.chat.forEach((c) => {
+      const li = el('li', c.q ? (c.ok ? 'q ok' : 'q miss') : '');
+      li.append(el('time', null, fmtTime(c.t)), el('b', null, c.name), el('span', null, c.text));
+      if (c.q) li.append(el('em', null, c.ok ? '✅ ตอบแล้ว' : '❌ ยังไม่ตอบ'));
+      ul.append(li);
+    });
+    const filt = el('div', 'rv-filter');
+    const all = el('button', 'chip on', `ทั้งหมด ${rv.chat.length}`), only = el('button', 'chip', `เฉพาะคำถาม ${qs.length}`);
+    [all, only].forEach((b) => { b.type = 'button'; });
+    all.addEventListener('click', () => { ul.classList.remove('only-q'); all.classList.add('on'); only.classList.remove('on'); });
+    only.addEventListener('click', () => { ul.classList.add('only-q'); only.classList.add('on'); all.classList.remove('on'); });
+    filt.append(all, only);
+    card('คอมเมนต์ผู้ชม', filt, ul);
+  }
+  if (rv.violations?.length) {
+    const ul = el('ul', 'violations');
+    rv.violations.forEach((v) => { const li = el('li', 'sev1'); li.append(el('span', 'v-head', `${fmtTime(v.t)} “${v.word}” · ${v.label}`), el('span', 'v-fix', `ควรพูดแทน: ${v.fix}`)); ul.append(li); });
+    card('คำต้องห้ามที่พูด', ul);
+  }
+  if (rv.said?.length) {
+    const det = el('details', 'rv-said');
+    det.append(el('summary', null, `สิ่งที่คุณพูด (${rv.said.length} ประโยค)`));
+    const ul = el('ul', 'rv-timeline');
+    rv.said.forEach((x) => { const li = el('li'); li.append(el('time', null, fmtTime(x.t)), el('span', null, x.text)); ul.append(li); });
+    det.append(ul);
+    card(null, det);
+  }
+  $('#reviewBody').replaceChildren(...cards);
 }
 
 /* ---------------- intro tour: what you get from a rehearsal (first visit) ---------------- */

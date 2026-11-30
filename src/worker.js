@@ -14,7 +14,7 @@ import { startSession, refundUnused, sessionAllowed, createCheckout, confirmChec
 
 const MAX_LIVE_BODY = 40_000;
 const MAX_REPORT_BODY = 120_000;
-const MAX_SESSION_BODY = 4_000;
+const MAX_SESSION_BODY = 160_000; // the end of a session carries its full review
 const MAX_AUDIO_BYTES = 1_500_000;
 const WHISPER = '@cf/openai/whisper-large-v3-turbo';
 // Whisper sometimes "hears" these on near-silent clips
@@ -51,6 +51,14 @@ export default {
     if (path === '/api/dashboard' && request.method === 'GET') {
       const uid = authEnabled(env) ? await userIdFrom(request, env) : null;
       return uid ? dashboard(env, uid) : json({ error: 'signed_out' }, 401);
+    }
+    // One past session's full review, for its owner only.
+    if (path === '/api/session/review' && request.method === 'GET') {
+      const uid = authEnabled(env) ? await userIdFrom(request, env) : null;
+      if (!uid) return json({ error: 'signed_out' }, 401);
+      const row = await env.DB.prepare('SELECT review FROM sessions WHERE id = ? AND user_id = ?').bind(url.searchParams.get('id') || '', uid).first();
+      if (!row?.review) return json({ error: 'not_found' }, 404);
+      return new Response(row.review, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
     }
     // Stripe calls this from its servers (no Origin header); it is verified by signature instead.
     if (path === '/api/stripe/webhook' && request.method === 'POST') return stripeWebhook(request, env);
@@ -186,6 +194,15 @@ async function logCall(env, { route, session_id, model, usage, ms, status }) {
 const int = (v, max = 1e9) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(0, Math.min(max, n)) : null; };
 const pickStr = (v, allowed) => (allowed.includes(v) ? v : null);
 
+// Per-criterion scores (0-10) for the dashboard's progress charts.
+const CRIT_KEYS = ['hook', 'pitch', 'trust', 'offer', 'close', 'engage', 'delivery'];
+function critScores(c) {
+  if (!c || typeof c !== 'object') return null;
+  const out = {};
+  for (const k of CRIT_KEYS) if (Number.isFinite(c[k])) out[k] = Math.max(0, Math.min(10, Math.round(c[k] * 10) / 10));
+  return out;
+}
+
 async function saveSession(env, b, uid = null) {
   if (!env.DB || typeof b.id !== 'string' || !/^[\w-]{8,40}$/.test(b.id)) return;
   const now = Date.now();
@@ -206,14 +223,19 @@ async function saveSession(env, b, uid = null) {
     const advice = b.advice && typeof b.advice === 'object' ? JSON.stringify({
       headline: str(b.advice.headline, 200), fixes: (Array.isArray(b.advice.fixes) ? b.advice.fixes : []).slice(0, 4).map((x) => str(x, 160)),
       strengths: (Array.isArray(b.advice.strengths) ? b.advice.strengths : []).slice(0, 3).map((x) => str(x, 160)),
-      weakest: str(b.advice.weakest, 40), product: str(b.advice.product, 100),
+      weakest: str(b.advice.weakest, 40), product: str(b.advice.product, 100), crit: critScores(b.advice.crit),
     }) : null;
+    let review = null;
+    if (b.review && typeof b.review === 'object' && !Array.isArray(b.review)) {
+      const s = JSON.stringify(b.review);
+      if (s.length <= 150_000) review = s;
+    }
     await env.DB.prepare(`UPDATE sessions SET ended_at = ?, duration_sec = ?, score = ?, score_source = ?, peak_viewers = ?, purchases = ?,
-      questions = ?, answered = ?, violations = ?, suspended = ?, stt = ?, items = ?, sales_thb = ?, missions_done = ?, missions_total = ?, advice = ?
+      questions = ?, answered = ?, violations = ?, suspended = ?, stt = ?, items = ?, sales_thb = ?, missions_done = ?, missions_total = ?, advice = ?, review = ?
       WHERE id = ? AND ended_at IS NULL`)
       .bind(now, int(b.duration_sec, 7200), int(b.score, 100), pickStr(b.score_source, ['ai', 'offline', 'none']), int(b.peak_viewers),
         int(b.purchases), int(b.questions), int(b.answered), int(b.violations), b.suspended ? 1 : 0, pickStr(b.stt, ['browser', 'server', 'none']),
-        int(b.items, 100000), int(b.sales_thb, 100000000), int(b.missions_done, 20), int(b.missions_total, 20), advice, b.id)
+        int(b.items, 100000), int(b.sales_thb, 100000000), int(b.missions_done, 20), int(b.missions_total, 20), advice, review, b.id)
       .run();
     if (uid) await refundUnused(env, b.id, uid, b.duration_sec);
   }

@@ -35,6 +35,7 @@
     <div class="gsi-btn" id="gsiBtn"></div>
     <button type="button" class="link-btn" id="introOpenSignin">✨ ดูตัวอย่างว่าซ้อมแล้วจะได้อะไร</button>
     <p class="note" id="signinMsg">เข้าสู่ระบบด้วยบัญชี Google (Gmail) เราใช้ชื่อ อีเมล และรูปโปรไฟล์ เพื่อบันทึกด่านและประวัติการซ้อมของคุณเท่านั้น</p>
+    <a class="admin-link" href="/admin/">🔐 แอดมิน (ใส่รหัส PIN)</a>
   </div>
 </section>
 
@@ -326,6 +327,7 @@
       </div>
 
       <div class="combo" id="combo" hidden><b id="comboNum">x3</b><small>คอมโบหัวใจ</small></div>
+      <div class="hype-tag" id="hypeTag" hidden aria-live="polite">🔥 กำลังมาแรง <i></i><i></i><i></i></div>
       <div class="superfan" id="superfan" hidden role="status">
         <div class="sf-crown" id="sfCrown">👑</div>
         <b id="sfTitle">ซุปเปอร์แฟน</b>
@@ -385,6 +387,15 @@
 </section>
 
 <!-- ============ MY DASHBOARD ============ -->
+<section id="review" class="screen result" hidden>
+  <header class="res-head">
+    <div class="logo small"><img src="/brand/logo.png" alt="PromptLive" width="1000" height="169"><span class="logo-pulse" aria-hidden="true"></span></div>
+    <button type="button" class="ghost small" id="reviewBack">← แดชบอร์ด</button>
+  </header>
+  <h1 class="dash-title">ย้อนดูการซ้อม</h1>
+  <div class="dash-body" id="reviewBody"></div>
+</section>
+
 <section id="dash" class="screen result" hidden>
   <header class="res-head">
     <div class="logo small"><img src="/brand/logo.png" alt="PromptLive" width="1000" height="169"><span class="logo-pulse" aria-hidden="true"></span></div>

@@ -215,7 +215,7 @@ export async function dashboard(env, uid) {
   if (!user) return json({ error: 'signed_out' }, 401);
   const [sessions, ledger, payments] = (await env.DB.batch([
     env.DB.prepare(`SELECT id, started_at, mode, skin, category, difficulty, minutes, duration_sec, score, peak_viewers, purchases, items, sales_thb,
-      missions_done, missions_total, reserved, refunded, advice FROM sessions WHERE user_id = ? ORDER BY started_at DESC LIMIT 200`).bind(uid),
+      missions_done, missions_total, reserved, refunded, advice, review IS NOT NULL AS has_review FROM sessions WHERE user_id = ? ORDER BY started_at DESC LIMIT 200`).bind(uid),
     env.DB.prepare('SELECT ts, delta, reason, ref, balance_after FROM credit_ledger WHERE user_id = ? ORDER BY ts DESC LIMIT 60').bind(uid),
     env.DB.prepare('SELECT id, credits, amount_thb, status, created_at, paid_at FROM payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 40').bind(uid),
   ])).map((r) => r.results);

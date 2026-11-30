@@ -99,12 +99,12 @@ export function pickMissions({ minutes, diff, skin, facts = {} }) {
 /* ---------------- sound effects (synthesised, no files) ---------------- */
 let ac = null;
 let muted = false;
-export const setMuted = (m) => { muted = m; };
+export const setMuted = (m) => { muted = m; if (m) music.stop(); };
 export function sfxInit() {
   if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch { ac = null; } }
   ac?.resume?.();
 }
-function tone(freq, at, dur, type = 'sine', gain = 0.1, slideTo = null) {
+function tone(freq, at, dur, type = 'sine', gain = 0.1, slideTo = null, dest = null) {
   const o = ac.createOscillator(), g = ac.createGain();
   o.type = type;
   o.frequency.setValueAtTime(freq, at);
@@ -112,7 +112,7 @@ function tone(freq, at, dur, type = 'sine', gain = 0.1, slideTo = null) {
   g.gain.setValueAtTime(0.0001, at);
   g.gain.exponentialRampToValueAtTime(gain, at + 0.012);
   g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-  o.connect(g).connect(ac.destination);
+  o.connect(g).connect(dest || ac.destination);
   o.start(at); o.stop(at + dur + 0.05);
 }
 function noise(at, dur, gain = 0.08, freq = 1800) {
@@ -133,6 +133,8 @@ export const sfx = {
   bell() { if (!can()) return; const t = ac.currentTime; tone(1568, t, 0.9, 'sine', 0.09); tone(2352, t, 0.6, 'sine', 0.04); tone(3136, t + 0.01, 0.35, 'sine', 0.02); },
   // the host hit a selling point: soft rising chime
   chime() { if (!can()) return; const t = ac.currentTime; [1047, 1319, 1568].forEach((f, i) => tone(f, t + i * 0.07, 0.35, 'triangle', 0.05)); },
+  // the host got on a roll: a sparkly run of bells
+  sparkle() { if (!can()) return; const t = ac.currentTime; [1319, 1568, 1976, 2637].forEach((f, i) => { tone(f, t + i * 0.09, 0.7, 'sine', 0.05); tone(f * 1.5, t + i * 0.09, 0.4, 'sine', 0.015); }); },
   // combo milestone
   combo() { if (!can()) return; const t = ac.currentTime; [784, 988, 1175, 1568].forEach((f, i) => tone(f, t + i * 0.06, 0.3, 'square', 0.025)); },
   // superfan, mission done, level up: crowd cheer + fanfare
@@ -142,6 +144,68 @@ export const sfx = {
     for (let i = 0; i < 6; i++) noise(t + i * 0.12, 0.5, 0.05, 1200 + Math.random() * 1600);
     [523, 659, 784, 1047].forEach((f, i) => tone(f, t + i * 0.09, 0.45, 'triangle', 0.06));
     tone(600, t + 0.1, 0.5, 'sine', 0.03, 1200);
+  },
+};
+
+/* ---------------- hype music: a soft groove while the host is on a roll ---------------- */
+// Level 0 = silent, 1 = pad + soft beat, 2 = adds bass, claps and a sparkly arpeggio.
+// Kept quiet so it sits under the host's voice; it fades in and out over ~2 s.
+const BPM = 104, STEP = 60 / BPM / 4;
+const CHORDS = [[261.6, 329.6, 392.0], [196.0, 246.9, 293.7], [220.0, 261.6, 329.6], [174.6, 220.0, 261.6]]; // C G Am F
+let mBus = null, mLevel = 0, mTimer = null, mStep = 0, mNext = 0, mStopAt = 0, hatBuf = null;
+function hat(at, gain, freq, dur) {
+  if (!hatBuf) {
+    hatBuf = ac.createBuffer(1, Math.floor(ac.sampleRate * 0.3), ac.sampleRate);
+    const d = hatBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const src = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  src.buffer = hatBuf; f.type = freq > 4000 ? 'highpass' : 'bandpass'; f.frequency.value = freq;
+  g.gain.setValueAtTime(gain, at);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  src.connect(f).connect(g).connect(mBus);
+  src.start(at); src.stop(at + dur + 0.02);
+}
+function playStep(i, at) {
+  const bar = Math.floor(i / 16) % 4, s = i % 16, ch = CHORDS[bar];
+  if (s === 0) ch.forEach((f) => tone(f, at, STEP * 16, 'triangle', 0.022, null, mBus)); // pad
+  if (s === 0 || s === 8 || (mLevel > 1 && s === 10)) tone(110, at, 0.28, 'sine', 0.16, 42, mBus); // kick
+  if (s % 4 === 2) hat(at, 0.03, 7000, 0.05);
+  if (mLevel > 1) {
+    if ([0, 3, 8, 11].includes(s)) tone(ch[0] / 2, at, STEP * 2.6, 'triangle', 0.06, null, mBus); // bass
+    if (s === 4 || s === 12) hat(at, 0.05, 1500, 0.12); // clap
+    if (s % 2 === 0) tone(ch[(s / 2) % 3] * 2, at, 0.22, 'sine', 0.018, null, mBus); // arpeggio
+  }
+}
+function schedule() {
+  if (!ac) return;
+  if (!mLevel && ac.currentTime > mStopAt) { clearInterval(mTimer); mTimer = null; return; }
+  while (mNext < ac.currentTime + 0.25) { playStep(mStep++, mNext); mNext += STEP; }
+}
+export const music = {
+  get level() { return mLevel; },
+  set(level) {
+    if (!can()) level = 0;
+    if (level === mLevel) return;
+    const t = ac?.currentTime || 0;
+    if (level > 0) {
+      if (!mBus) { mBus = ac.createGain(); mBus.gain.value = 0.0001; mBus.connect(ac.destination); }
+      mBus.gain.cancelScheduledValues(t);
+      mBus.gain.setValueAtTime(Math.max(0.0001, mBus.gain.value), t);
+      mBus.gain.exponentialRampToValueAtTime(level > 1 ? 0.75 : 0.55, t + 2);
+      if (!mTimer) { mStep = 0; mNext = t + 0.05; mTimer = setInterval(schedule, 60); }
+    } else if (mBus) {
+      mBus.gain.cancelScheduledValues(t);
+      mBus.gain.setValueAtTime(Math.max(0.0001, mBus.gain.value), t);
+      mBus.gain.exponentialRampToValueAtTime(0.0001, t + 2.2);
+      mStopAt = t + 2.4;
+    }
+    mLevel = level;
+  },
+  stop() {
+    mLevel = 0;
+    if (mBus && ac) { mBus.gain.cancelScheduledValues(ac.currentTime); mBus.gain.setValueAtTime(0.0001, ac.currentTime); }
+    clearInterval(mTimer); mTimer = null;
   },
 };
 
