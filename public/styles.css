@@ -551,6 +551,31 @@ textarea { min-height: 200px; line-height: 1.65; resize: vertical; }
 @keyframes giftin { 0% { transform: scale(.2) rotate(-20deg); opacity: 0; } 15% { transform: scale(1.25) rotate(6deg); opacity: 1; } 30% { transform: scale(1) rotate(0); } 80% { opacity: 1; } 100% { transform: translateY(-30px) scale(.9); opacity: 0; } }
 @keyframes fadeup { 0%, 10% { opacity: 0; transform: translateY(10px); } 20%, 80% { opacity: 1; transform: none; } 100% { opacity: 0; } }
 
+.score-chart svg { height: auto; }
+.score-chart polyline { stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
+.score-chart .g { stroke: var(--line); stroke-dasharray: 3 4; }
+.score-chart text { fill: var(--muted); font-size: 10px; font-family: var(--body); }
+.score-chart text.lbl { fill: var(--live-ink); font-weight: 800; font-size: 13px; font-family: var(--display); }
+
+/* ---------- intro tour ---------- */
+.install.intro { align-items: center; z-index: 65; }
+.intro-box { max-width: 420px; gap: 10px; padding: 18px 0 16px; }
+.intro-box > b { padding: 0 18px; font-size: 1.25rem; line-height: 1.3; }
+.intro-track { display: flex; width: 100%; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; }
+.intro-track::-webkit-scrollbar { display: none; }
+.intro-slide { flex: 0 0 100%; scroll-snap-align: center; margin: 0; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 4px 20px; }
+.intro-shot { height: min(44vh, 400px); aspect-ratio: 480 / 800; border-radius: 22px; overflow: hidden; border: 5px solid var(--text); box-shadow: 0 14px 30px rgba(14,11,20,.22); background: var(--panel2); }
+.intro-shot img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; border-radius: 0; }
+.intro-slide h3 { margin: 0; font-family: var(--display); font-weight: 800; font-size: 1.15rem; }
+.intro-slide p { margin: 0; color: var(--muted); font-size: .95rem; line-height: 1.5; max-width: 340px; }
+.intro-dots { display: flex; gap: 6px; justify-content: center; }
+.intro-dots i { width: 7px; height: 7px; border-radius: 99px; background: var(--line); transition: width .2s, background .2s; }
+.intro-dots i.on { width: 22px; background: var(--live); }
+.intro-actions { display: flex; gap: 10px; width: 100%; padding: 0 18px; }
+.intro-actions .ghost { flex: none; width: auto !important; padding: 12px 16px; }
+.intro-actions .cta { flex: 1; width: auto !important; }
+.link-btn { border: 0; background: none; color: var(--live-ink); font-weight: 700; padding: 4px 0; text-decoration: underline; text-underline-offset: 3px; font-size: .92rem; }
+
 /* ---------- install card ---------- */
 .install { position: fixed; inset: 0; z-index: 60; background: rgba(14,11,20,.45); display: flex; align-items: flex-end; justify-content: center; padding: 16px max(16px, env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); animation: fadein .25s ease-out; }
 .install-box { width: 100%; max-width: 440px; background: var(--panel); border: 1px solid var(--line); border-radius: 24px; padding: 24px 20px 18px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; box-shadow: 0 -10px 40px rgba(14,11,20,.18); animation: slideup .35s ease-out; }

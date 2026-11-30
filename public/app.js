@@ -2891,7 +2891,7 @@ function renderInstallCard() {
 }
 
 function showInstallCard() {
-  if (isStandalone() || store.get('pl.installed', false) || !isPhone() || $('#home').hidden || !$('#shopModal').hidden) return;
+  if (isStandalone() || store.get('pl.installed', false) || !isPhone() || $('#home').hidden || !$('#shopModal').hidden || introOpen()) return;
   renderInstallCard();
   $('#installCard').hidden = false;
 }
@@ -2923,7 +2923,7 @@ function initInstall() {
     catch { toastHome(location.origin); }
   });
   $('#installLater').addEventListener('click', () => ($('#installCard').hidden = true)); // asks again next visit
-  setTimeout(showInstallCard, 1200);
+  setTimeout(() => whenIntroClosed(showInstallCard), 1200);
 }
 
 /* ---------------- Google sign-in ---------------- */
@@ -2943,12 +2943,12 @@ async function initAuth() {
   try { const r = await fetch('/api/me', { cache: 'no-store' }); j = r.ok ? await r.json() : null; } catch { j = null; }
   if (!j || !j.enabled) {
     // no sign-in on this site: still ask for the shop name once
-    if (!store.get('pl.shop', '') && !store.get('pl.shopAsked', false)) { store.set('pl.shopAsked', true); $('#installCard').hidden = true; askShopName(() => setTimeout(showInstallCard, 500)); }
+    if (!store.get('pl.shop', '') && !store.get('pl.shopAsked', false)) { store.set('pl.shopAsked', true); $('#installCard').hidden = true; whenIntroClosed(() => askShopName(() => setTimeout(showInstallCard, 500))); }
     return;
   }
   authOn = true;
   gsiClientId = j.client_id;
-  if (j.user) { setAccount(j.user, j.progress, j.account); if (!account.shop && !store.get('pl.shop', '')) askShopName(); checkPaidReturn(); return; }
+  if (j.user) { setAccount(j.user, j.progress, j.account); if (!account.shop && !store.get('pl.shop', '')) whenIntroClosed(() => askShopName()); checkPaidReturn(); return; }
   $('#installCard').hidden = true;
   showScreen('signin');
   loadGsi(j.client_id);
@@ -3282,12 +3282,75 @@ function renderDashboard(data, sessions) {
 
 function scoreChart(scores) {
   if (scores.length < 2) return el('p', 'note', 'ซ้อม 2 ครั้งขึ้นไปเพื่อดูกราฟพัฒนาการ');
-  const W = 320, H = 90, n = scores.length;
-  const pts = scores.map((v, i) => `${Math.round((i / (n - 1)) * (W - 10)) + 5},${Math.round(H - 5 - (v / 100) * (H - 10))}`).join(' ');
-  const wrap = el('div', 'spark');
-  wrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="กราฟคะแนน"><line x1="0" x2="${W}" y1="${H - 5 - 0.6 * (H - 10)}" y2="${H - 5 - 0.6 * (H - 10)}" stroke="currentColor" stroke-opacity=".15" stroke-dasharray="4 4"/><polyline points="${pts}"/></svg>`;
+  const W = 320, H = 120, pl = 26, pr = 14, pt = 20, pb = 10, n = scores.length;
+  const lo = Math.max(0, Math.floor((Math.min(...scores) - 8) / 10) * 10), hi = Math.min(100, Math.ceil((Math.max(...scores) + 8) / 10) * 10);
+  const x = (i) => pl + (i / (n - 1)) * (W - pl - pr);
+  const y = (v) => pt + (1 - (v - lo) / Math.max(10, hi - lo)) * (H - pt - pb);
+  const pts = scores.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+  const grid = [20, 40, 60, 80, 100].filter((g) => g >= lo && g <= hi).map((g) => `<line x1="${pl}" x2="${W - pr}" y1="${y(g)}" y2="${y(g)}" class="g"/><text x="${pl - 6}" y="${y(g) + 4}" text-anchor="end">${g}</text>`).join('');
+  const dots = scores.map((v, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="${i === n - 1 ? 5 : 3}"/>`).join('');
+  const last = `<text x="${x(n - 1) - 8}" y="${y(scores[n - 1]) - 9}" text-anchor="end" class="lbl">${scores[n - 1]}</text>`;
+  const wrap = el('div', 'spark score-chart');
+  wrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="กราฟคะแนนการซ้อมแต่ละครั้ง">${grid}<polyline points="${pts}"/>${dots}${last}</svg>`;
   return wrap;
 }
+
+/* ---------------- intro tour: what you get from a rehearsal (first visit) ---------------- */
+const INTRO = [
+  { img: '/intro/live.webp', title: '🎥 ซ้อมบนหน้าจอเหมือนไลฟ์จริง', text: 'หน้าจอแบบ TikTok / Shopee Live ผู้ชม AI คอมเมนต์ ถามคำถาม และกดซื้อตามสิ่งที่คุณพูดจริง มีโค้ชบอกทีละขั้นระหว่างไลฟ์' },
+  { img: '/intro/score.webp', title: '🏆 รู้คะแนนทันทีหลังซ้อม', text: 'คะแนนเต็ม 100 พร้อมสถานะนักไลฟ์ ตั้งแต่ “ไลฟ์อ่อนด๋อย” ถึง “โคตรเทพไลฟ์สดล้านแตก” และภารกิจที่ทำสำเร็จ' },
+  { img: '/intro/criteria.webp', title: '📊 คะแนนละเอียด 7 ด้าน', text: 'เปิดไลฟ์ นำเสนอสินค้า ความน่าเชื่อถือ ราคา ปิดการขาย การตอบแชต และพลังเสียง พร้อมยกประโยคที่คุณพูดจริงมาให้ดู' },
+  { img: '/intro/coach.webp', title: '🧑‍🏫 โค้ช AI บอกว่าต้องแก้อะไร', text: '3 เรื่องที่ควรแก้ก่อน พร้อมเหตุผล และประโยคตัวอย่างที่เอาไปพูดตามในไลฟ์ครั้งหน้าได้เลย' },
+  { img: '/intro/sales.webp', title: '🛒 รู้ยอดขายและเทคนิคมือโปร', text: 'ขายได้กี่ชิ้น กี่บาท ของขวัญที่ได้ และเทคนิคที่นักไลฟ์มืออาชีพใช้จริง เลือกมาให้ตรงจุดที่คุณยังอ่อน' },
+  { img: '/intro/dashboard.webp', title: '📈 เห็นพัฒนาการทุกครั้ง', text: 'แดชบอร์ดเก็บคะแนน เวลาที่ซ้อม ยอดขาย เหรียญตรา คำแนะนำจาก AI และวิดีโอซ้อมให้ดาวน์โหลด' },
+];
+let introAfter = [];
+const introOpen = () => !$('#introModal').hidden;
+function whenIntroClosed(fn) { if (introOpen()) introAfter.push(fn); else fn(); }
+function introIndex() { const tr = $('#introTrack'); return Math.round(tr.scrollLeft / Math.max(1, tr.clientWidth)); }
+function renderIntroState() {
+  const i = introIndex();
+  $$('#introDots i').forEach((d, k) => d.classList.toggle('on', k === i));
+  $('#introNext').textContent = i >= INTRO.length - 1 ? 'เริ่มซ้อมเลย 🚀' : 'ถัดไป';
+}
+function showIntro() {
+  const tr = $('#introTrack');
+  if (!tr.children.length) {
+    INTRO.forEach((x, i) => {
+      const s = el('figure', 'intro-slide');
+      const frame = el('div', 'intro-shot');
+      const im = el('img');
+      im.src = x.img; im.alt = x.title; im.width = 480; im.height = 800; im.decoding = 'async';
+      if (i > 1) im.loading = 'lazy';
+      frame.append(im);
+      const cap = el('figcaption');
+      cap.append(el('h3', null, x.title), el('p', null, x.text));
+      s.append(frame, cap);
+      tr.append(s);
+    });
+    $('#introDots').replaceChildren(...INTRO.map(() => el('i')));
+    tr.addEventListener('scroll', () => requestAnimationFrame(renderIntroState), { passive: true });
+  }
+  $('#introModal').hidden = false;
+  tr.scrollTo({ left: 0 });
+  renderIntroState();
+}
+function closeIntro() {
+  store.set('pl.introSeen', true);
+  $('#introModal').hidden = true;
+  const q = introAfter;
+  introAfter = [];
+  q.forEach((fn) => fn());
+}
+$('#introNext').addEventListener('click', () => {
+  const tr = $('#introTrack');
+  if (introIndex() >= INTRO.length - 1) closeIntro();
+  else tr.scrollTo({ left: (introIndex() + 1) * tr.clientWidth, behavior: 'smooth' });
+});
+$('#introSkip').addEventListener('click', closeIntro);
+$('#introOpenSignin').addEventListener('click', showIntro);
+$('#introOpenHome').addEventListener('click', showIntro);
+if (!store.get('pl.introSeen', false)) showIntro();
 
 initHome();
 initPrompterControls();

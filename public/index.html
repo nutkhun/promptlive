@@ -33,6 +33,7 @@
       <li>📈 ดูคะแนนและพัฒนาการของคุณทุกครั้ง</li>
     </ul>
     <div class="gsi-btn" id="gsiBtn"></div>
+    <button type="button" class="link-btn" id="introOpenSignin">✨ ดูตัวอย่างว่าซ้อมแล้วจะได้อะไร</button>
     <p class="note" id="signinMsg">เข้าสู่ระบบด้วยบัญชี Google (Gmail) เราใช้ชื่อ อีเมล และรูปโปรไฟล์ เพื่อบันทึกด่านและประวัติการซ้อมของคุณเท่านั้น</p>
   </div>
 </section>
@@ -42,6 +43,7 @@
   <header class="brand">
     <h1 class="logo"><img src="/brand/logo.png" alt="PromptLive" width="1000" height="169"><span class="logo-pulse" aria-hidden="true"></span></h1>
     <p class="tag">ซ้อมไลฟ์ให้ปัง ก่อนออกไลฟ์จริง</p>
+    <button type="button" class="link-btn" id="introOpenHome">✨ ซ้อมแล้วได้อะไรบ้าง? ดูตัวอย่าง</button>
     <div class="account" id="account" hidden>
       <img id="accPic" alt="" width="36" height="36" referrerpolicy="no-referrer">
       <div class="acc-text"><b id="accName"></b><small id="accEmail"></small></div>
@@ -509,6 +511,18 @@
 </section>
 
 <!-- ============ INSTALL CARD ============ -->
+<div class="install intro" id="introModal" hidden role="dialog" aria-modal="true" aria-labelledby="introTitle">
+  <div class="install-box intro-box">
+    <b id="introTitle">ซ้อมไลฟ์กับ PromptLive แล้วได้อะไร?</b>
+    <div class="intro-track" id="introTrack"></div>
+    <div class="intro-dots" id="introDots" aria-hidden="true"></div>
+    <div class="intro-actions">
+      <button type="button" class="ghost small" id="introSkip">ข้าม</button>
+      <button type="button" class="cta" id="introNext">ถัดไป</button>
+    </div>
+  </div>
+</div>
+
 <div class="install" id="buyModal" hidden role="dialog" aria-modal="true" aria-labelledby="buyTitle">
   <div class="install-box">
     <span class="shop-ico" aria-hidden="true">💳</span>
