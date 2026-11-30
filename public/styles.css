@@ -732,12 +732,12 @@ textarea { min-height: 200px; line-height: 1.65; resize: vertical; }
 .fx-page .balloon { font-size: 48px; }
 
 /* bigger live comments */
-.ui-tiktok .cm { font-size: 1.85em; }
-.ui-tiktok .cm.sys { font-size: 1.15em; opacity: .85; }
+.ui-tiktok .cm { font-size: 1.57em; } /* 15% smaller than 1.85em */
+.ui-tiktok .cm.sys { font-size: .98em; opacity: .85; }
 .ui-tiktok .cm .cav { width: 1.6em; height: 1.6em; font-size: .7em; }
 .ui-tiktok .cm-name { font-size: .7em; }
-.ui-shopee .cm { font-size: .95em; }
-.ui-shopee .cm.join, .ui-shopee .cm.sys { font-size: .85em; }
+.ui-shopee .cm { font-size: .81em; }
+.ui-shopee .cm.join, .ui-shopee .cm.sys { font-size: .72em; }
 .ui-tiktok .cmts { max-height: 34%; width: 80%; }
 .ui-shopee .cmts { max-height: 30%; width: 82%; }
 

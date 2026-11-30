@@ -1561,7 +1561,7 @@ function setupCoachPanel() {
   S.tpSpeed = store.get('pl.tpSpeed', 1);
   S.tpPlaying = false;
   $('#prompterText').style.transform = 'translateY(0)';
-  $('#prompter').hidden = !settings.prompter;
+  $('#prompterPanel').hidden = !settings.prompter;
   $('#tpShow').hidden = true;
   $('#hintBox').hidden = true;
   $('#specialBox').hidden = true;
@@ -1686,8 +1686,8 @@ function initPrompterControls() {
   const setSpeed = (d) => { S.tpSpeed = Math.round(clamp(S.tpSpeed + d, 0.25, 3) * 100) / 100; store.set('pl.tpSpeed', S.tpSpeed); renderTp(); };
   $('#tpSlower').addEventListener('click', () => setSpeed(-0.25));
   $('#tpFaster').addEventListener('click', () => setSpeed(0.25));
-  $('#tpHide').addEventListener('click', () => { $('#prompter').hidden = true; $('#tpShow').hidden = false; });
-  $('#tpShow').addEventListener('click', () => { $('#prompter').hidden = false; $('#tpShow').hidden = true; });
+  $('#tpHide').addEventListener('click', () => { $('#prompterPanel').hidden = true; $('#tpShow').hidden = false; });
+  $('#tpShow').addEventListener('click', () => { $('#prompterPanel').hidden = false; $('#tpShow').hidden = true; });
   const renderSfx = () => { $('#sfxBtn').textContent = settings.sfx ? '🔔' : '🔕'; $('#sfxBtn').setAttribute('aria-pressed', String(settings.sfx)); };
   renderSfx();
   $('#sfxBtn').addEventListener('click', () => { settings.sfx = !settings.sfx; saveSettings(); setMuted(!settings.sfx || !rehearsal()); if (settings.sfx) { sfxInit(); sfx.chime(); } renderSfx(); });
