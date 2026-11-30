@@ -1,6 +1,8 @@
-// Mock product catalog for rehearsal: 3 fictional products per category with everything a host
+// Mock product catalog for rehearsal: 10 fictional products per category (3 here, 7 in catalog-more.js) with everything a host
 // needs to know (selling points, specs, guarantee, shipping, promotion, proof, FAQ, what not to say).
 // Brands, figures and registration numbers are made up for practice. Photos: see products/credits.json.
+
+import { MORE } from './catalog-more.js';
 
 const p = (o) => ({ ...o, image: `/products/${o.sid}.jpg` });
 
@@ -492,3 +494,6 @@ export const TECHNIQUES = [
   ['answer', 'ตอบคอมเมนต์ทันที', 'อ่านคำถามออกเสียงพร้อมชื่อ แล้วตอบ ไม่ปล่อยเงียบเกิน 5 วินาที'],
   ['honest', 'พูดตามจริง ไม่เกินจริง', 'ห้ามอ้างรักษาโรค ผลลัพธ์ใน X วัน หรือ “ดีที่สุด” (TikTok ตัดไลฟ์ได้)'],
 ];
+
+// add the other 7 products of each category
+for (const [cat, list] of Object.entries(MORE)) if (CATALOG[cat]) CATALOG[cat].push(...list.map(p));

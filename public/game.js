@@ -43,6 +43,7 @@ export const MISSION_POOL = [
   { id: 'pname', group: 'product', ico: '🏷️', base: 8, scale: 'host', label: (n) => `พูดชื่อสินค้า ${n} ครั้ง` },
   { id: 'features', group: 'product', ico: '✨', base: 0, scale: 'points', needs: 'points', label: (n) => `พูดจุดเด่นที่เตรียมไว้ ${n} ข้อ` },
   { id: 'specs', group: 'product', ico: '📐', base: 0, scale: 'specs', needs: 'specs', label: (n) => `พูดสเปก/คุณสมบัติ ${n} ข้อ` },
+  { id: 'allproducts', group: 'product', ico: '🔁', base: 0, scale: 'products', needs: 'products', label: (n) => `ขายครบทุกชิ้นตามคิว ${n} ชิ้น` },
   { id: 'quality', group: 'product', ico: '🛡️', base: 1, scale: 'flag', minMinutes: 5, label: () => 'พูดถึงคุณภาพ การรับประกัน หรือใบรับรอง' },
   // challenges (only when that challenge is on for this session)
   { id: 'combo', group: 'challenge', ico: '🔥', base: 20, scale: 'combo', feature: 'combo', minMinutes: 5, label: (n) => `ทำคอมโบหัวใจ x${n}` },
@@ -65,6 +66,7 @@ export function missionTarget(m, minutes, diff, facts = {}) {
     case 'feature': return Math.max(1, Math.round(m.base * clamp(f, 0.5, 3)));
     case 'points': return Math.min(facts.points || 0, Math.max(2, Math.round((facts.points || 0) * clamp(0.5 + 0.25 * f, 0.5, 1))));
     case 'specs': return Math.min(facts.specs || 0, Math.max(1, Math.round((facts.specs || 0) * clamp(0.4 + 0.3 * f, 0.4, 1))));
+    case 'products': return facts.products || 0;
     case 'score': return 70;
     default: return 1;
   }
@@ -76,11 +78,13 @@ export function pickMissions({ minutes, diff, skin, facts = {} }) {
   const on = challengesFor(minutes, diff);
   const ok = MISSION_POOL.filter((m) => (!m.feature || on.includes(m.feature))
     && (!m.tiktokOnly || skin === 'tiktok') && minutes >= (m.minMinutes || 0)
-    && (!m.needs || (facts[m.needs] || 0) >= (m.needs === 'points' ? 2 : 1)));
+    && (!m.needs || (facts[m.needs] || 0) >= ({ points: 2, specs: 1, products: 2 }[m.needs] || 1)));
   const shuffle = (a) => a.map((x) => [Math.random(), x]).sort((p, q) => p[0] - q[0]).map((x) => x[1]);
   const n = missionCount(minutes);
-  const chosen = [];
+  // with several products, selling every one of them in its time slot is always a mission
+  const chosen = ok.filter((m) => m.id === 'allproducts');
   for (const g of ['product', 'audience', 'sales', 'skill', 'challenge']) {
+    if (chosen.some((x) => x.group === g)) continue;
     if (chosen.length >= n) break;
     const m = shuffle(ok.filter((x) => x.group === g))[0];
     if (m) chosen.push(m);

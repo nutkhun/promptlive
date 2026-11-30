@@ -80,20 +80,26 @@
   </section>
 
   <section class="card" id="catCard">
-    <h2>2. หมวดสินค้าที่จะซ้อม</h2>
+    <h2>2. สินค้าที่จะขายในไลฟ์</h2>
+    <div class="lbl-row">
+      <span class="lbl">หมวดสินค้า (คอมเมนต์และคำถามจากผู้ชมจะตรงกับหมวดนี้)</span>
+      <button type="button" class="ghost small" id="randomPick">🎲 สุ่มให้</button>
+    </div>
     <div class="cats" id="catGrid" role="radiogroup" aria-label="หมวดสินค้า"></div>
-    <p class="note">คอมเมนต์และคำถามจากผู้ชมจะตรงกับหมวดที่เลือก</p>
-  </section>
-
-  <section class="card">
-    <h2>3. ตะกร้าสินค้า</h2>
-    <span class="lbl">สินค้าตัวอย่างพร้อมข้อมูลครบ (แตะเพื่อเพิ่ม/เอาออก)</span>
-    <div class="catalog" id="catalogPicker"></div>
-    <p class="note">หรือกด “+ เพิ่มสินค้าของฉัน” ใส่รูป ราคา แล้วกด “📝 รายละเอียดสินค้า” เพื่อใส่จุดเด่น คุณสมบัติ คุณภาพ การรับประกัน และคำถามที่ลูกค้ามักถาม (สูงสุด 10 ชิ้น วางรูปที่ก๊อปไว้ได้ด้วย Ctrl+V / ⌘V)</p>
+    <span class="lbl">ใช้สินค้าอะไร</span>
+    <div class="src-tabs" role="radiogroup" aria-label="แหล่งสินค้า">
+      <button type="button" class="src-tab" data-src="own" role="radio"><b>✨ สินค้าของฉันเอง</b><small>ใส่รูปและข้อมูลสินค้าที่คุณขายจริง</small></button>
+      <button type="button" class="src-tab" data-src="sample" role="radio"><b>📦 สินค้าตัวอย่าง</b><small>มีรูปและข้อมูลครบ พร้อมซ้อมทันที</small></button>
+    </div>
+    <div id="srcSample">
+      <span class="lbl">แตะเพื่อเลือก/เอาออก (เลือกได้หลายชิ้น)</span>
+      <div class="catalog" id="catalogPicker"></div>
+    </div>
+    <p class="note" id="srcOwnNote">ใส่รูป ชื่อ ราคา แล้วกรอก “📝 รายละเอียดสินค้า” (จุดเด่น คุณสมบัติ คุณภาพ การรับประกัน คำถามที่ลูกค้ามักถาม) โค้ชและผู้ชม AI จะพูดถึงสินค้าของคุณจากข้อมูลนี้ · วางรูปที่ก๊อปไว้ได้ด้วย Ctrl+V / ⌘V</p>
     <div class="basket" id="basket"></div>
     <div class="row">
-      <button type="button" class="ghost" id="addProduct">+ เพิ่มสินค้าของฉัน</button>
-      <button type="button" class="ghost" id="sampleProducts">ใช้สินค้าตัวอย่างของหมวดนี้</button>
+      <button type="button" class="ghost" id="addProduct">+ เพิ่มสินค้าของฉันอีกชิ้น</button>
+      <button type="button" class="ghost" id="sampleProducts">รีเซ็ตสินค้าตัวอย่างของหมวดนี้</button>
     </div>
     <input type="file" id="imgFile" accept="image/*" hidden>
     <input type="file" id="imgMore" accept="image/*" multiple hidden>
@@ -101,7 +107,7 @@
   </section>
 
   <section class="card">
-    <h2>4. หน้าจอและผู้ชม</h2>
+    <h2>3. หน้าจอและผู้ชม</h2>
     <div class="field">
       <span class="lbl">ซ้อมบนหน้าจอแบบไหน</span>
       <div class="chips" data-key="skin">
@@ -125,7 +131,7 @@
   </section>
 
   <section class="card">
-    <h2>5. โน้ตของคุณ (ไม่บังคับ)</h2>
+    <h2>4. โน้ตของคุณ (ไม่บังคับ)</h2>
     <div class="field">
       <label for="script">โน้ตหรือสคริปต์ จะแสดงใต้ภารกิจในแผงโค้ช AI</label>
       <textarea id="script" placeholder="เช่น จุดเด่น 3 ข้อ, ราคา, โปรโมชั่น"></textarea>
@@ -172,7 +178,11 @@
     <div class="pbriefs" id="briefProducts"></div>
   </section>
   <section class="card">
-    <h2>เทคนิคไลฟ์ขายของที่ต้องใช้</h2>
+    <div class="adm-row tech-head">
+      <h2>เทคนิคไลฟ์ขายของรอบนี้</h2>
+      <button type="button" class="ghost small" id="techShuffle">🎲 สุ่มใหม่</button>
+    </div>
+    <p class="note">สุ่ม 5 เทคนิคให้ฝึกในรอบนี้ (⭐ = เทคนิคมือโปร) โค้ชจะเตือนให้ใช้ระหว่างไลฟ์</p>
     <ol class="techs" id="briefTechs"></ol>
   </section>
   <div class="row brief-actions">

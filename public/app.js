@@ -180,7 +180,8 @@ if (store.get('pl.shop', '')) settings.host = store.get('pl.shop', '');
 else if (DEFAULT_SHOPS.includes((settings.host || '').trim())) settings.host = category().shop;
 function fromCatalog(x) { return { sid: x.sid, name: x.name, price: x.price, orig: x.orig, img: '', image: x.image }; }
 function sampleProducts(catId) {
-  return (CATALOG[catId] || CATALOG.skincare).map(fromCatalog);
+  // the first 3 of the category's 10 sample products; the rest can be picked in step 2
+  return (CATALOG[catId] || CATALOG.skincare).slice(0, 3).map(fromCatalog);
 }
 function saveSettings() {
   if (!store.set('pl.settings', settings)) toastHome('เก็บรูปไม่พอที่ในเบราว์เซอร์ ลองลดจำนวนรูปสินค้า');
@@ -227,6 +228,7 @@ function renderHome() {
   renderHistory();
 }
 
+let randomPicking = false;
 function initHome() {
   const dur = $('#durChips');
   renderDurations();
@@ -251,9 +253,37 @@ function initHome() {
       if (!settings.products.some((p) => p.sid)) settings.products = [...sampleProducts(settings.category), ...settings.products].slice(0, CONFIG.maxProducts);
       activeItem = 0;
       renderBasket();
-      if (removed) toastHome(`เปลี่ยนสินค้าตัวอย่างเป็นหมวด${category().name}แล้ว`);
+      if (removed && !randomPicking) toastHome(`เปลี่ยนสินค้าตัวอย่างเป็นหมวด${category().name}แล้ว`);
     }
     saveSettings(); renderHome();
+  });
+  // 🎲 pick a random category and one of its sample products (a quick shuffle over the tiles, then land)
+  $('#randomPick').addEventListener('click', () => {
+    const btn = $('#randomPick');
+    if (btn.disabled) return;
+    btn.disabled = true;
+    const tiles = $$('#catGrid .cat');
+    const target = pick(CATEGORIES.filter((c) => c.id !== settings.category));
+    let n = 0;
+    const spin = setInterval(() => {
+      tiles.forEach((t) => t.classList.remove('is-spin'));
+      tiles[n % tiles.length].classList.add('is-spin');
+      n++;
+      if (n < 14) return;
+      clearInterval(spin);
+      tiles.forEach((t) => t.classList.remove('is-spin'));
+      randomPicking = true;
+      $(`#catGrid .cat[data-cat="${target.id}"]`).click(); // the normal category switch
+      randomPicking = false;
+      const x = pick(CATALOG[target.id] || []);
+      settings.source = 'sample';
+      settings.products = [fromCatalog(x), ...settings.products.filter((p) => !p.sid)];
+      activeItem = 0;
+      saveSettings(); renderBasket(); renderHome();
+      btn.disabled = false;
+      toastHome(`🎲 สุ่มได้: ${target.emoji} ${target.name} · ${x.name}`);
+      $('#catalogPicker').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 70);
   });
   $$('[data-mode]').forEach((b) => b.addEventListener('click', () => {
     if (b.dataset.mode === 'live' && account?.perms && !account.perms.prerecord) { toastHome('ไลฟ์จริง (อัดล่วงหน้า) ปิดอยู่ในตอนนี้'); return; }
@@ -280,11 +310,15 @@ function initHome() {
   });
   initBasket();
   $('#startBtn').addEventListener('click', () => {
-    const ok = settings.products.filter((p) => p.name.trim());
-    if (!ok.length) { toastHome('ใส่ชื่อสินค้าอย่างน้อย 1 ชิ้นก่อนเริ่ม'); return; }
+    if (!products().length) {
+      toastHome(settings.source === 'own' ? 'ใส่ชื่อสินค้าของคุณอย่างน้อย 1 ชิ้นก่อนเริ่ม' : 'เลือกสินค้าตัวอย่างอย่างน้อย 1 ชิ้นก่อนเริ่ม');
+      $('#basket')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
     openBrief();
   });
   $('#briefGo').addEventListener('click', openStudio);
+  $('#techShuffle').addEventListener('click', () => { briefTechs = pickTechs(); renderBriefTechs(); });
   $('#briefBack').addEventListener('click', () => { showScreen('home'); renderHome(); });
   checkAi();
   renderHome();
@@ -311,7 +345,7 @@ async function checkAi() {
 function initBasket() {
   renderBasket();
   $('#addProduct').addEventListener('click', () => {
-    if (settings.products.length >= CONFIG.maxProducts) { toastHome(`ใส่ได้สูงสุด ${CONFIG.maxProducts} ชิ้น`); return; }
+    if (settings.products.filter((p) => !p.sid).length >= CONFIG.maxProducts) { toastHome(`ใส่ได้สูงสุด ${CONFIG.maxProducts} ชิ้น`); return; }
     settings.products.push({ name: '', price: 0, orig: 0, img: '', imgs: [], info: {} });
     activeItem = settings.products.length - 1;
     openInfo.add(settings.products[activeItem]);
@@ -319,10 +353,17 @@ function initBasket() {
     $(`.pitem[data-i="${activeItem}"] .pname`)?.focus();
   });
   $('#sampleProducts').addEventListener('click', () => {
-    settings.products = sampleProducts(settings.category);
+    settings.products = [...sampleProducts(settings.category), ...settings.products.filter((p) => !p.sid)].slice(0, CONFIG.maxProducts + 3);
     activeItem = 0;
     saveSettings(); renderBasket();
   });
+  $$('.src-tab').forEach((b) => b.addEventListener('click', () => {
+    settings.source = b.dataset.src;
+    if (settings.source === 'sample' && !settings.products.some((p) => p.sid)) settings.products = [...sampleProducts(settings.category), ...settings.products];
+    saveSettings();
+    renderBasket();
+    if (settings.source === 'own') $('.pitem.own .pname')?.focus();
+  }));
   $('#imgFile').addEventListener('change', (e) => { loadImageFile(e.target.files?.[0], activeItem); e.target.value = ''; });
   $('#imgCam').addEventListener('change', (e) => { loadImageFile(e.target.files?.[0], activeItem); e.target.value = ''; });
   $('#imgMore').addEventListener('change', (e) => { [...(e.target.files || [])].slice(0, CONFIG.maxExtraImgs + 1).forEach((f) => loadImageFile(f, activeItem, true)); e.target.value = ''; });
@@ -349,10 +390,9 @@ function renderCatalogPicker() {
     b.append(pic, el('b', null, x.name), el('span', 'cp-price', `฿${money(x.price)}`));
     b.addEventListener('click', () => {
       const i = settings.products.findIndex((p) => p.sid === x.sid);
-      if (i >= 0) { if (settings.products.length <= 1) { toastHome('ต้องมีสินค้าอย่างน้อย 1 ชิ้น'); return; } settings.products.splice(i, 1); }
+      if (i >= 0) { if (settings.products.filter((p) => p.sid).length <= 1) { toastHome('ต้องมีสินค้าอย่างน้อย 1 ชิ้น'); return; } settings.products.splice(i, 1); }
       else {
-        if (settings.products.length >= CONFIG.maxProducts) { toastHome(`ใส่ได้สูงสุด ${CONFIG.maxProducts} ชิ้น`); return; }
-        settings.products = settings.products.filter((p) => p.name.trim());
+        if (settings.products.filter((p) => p.sid).length >= CONFIG.maxProducts) { toastHome(`ใส่ได้สูงสุด ${CONFIG.maxProducts} ชิ้น`); return; }
         settings.products.push(fromCatalog(x));
       }
       activeItem = 0;
@@ -363,18 +403,32 @@ function renderCatalogPicker() {
 }
 
 function renderBasket() {
+  if (!['own', 'sample'].includes(settings.source)) settings.source = settings.products.some((p) => !p.sid && p.name.trim()) ? 'own' : 'sample';
+  const own = settings.source === 'own';
+  if (own && !settings.products.some((p) => !p.sid)) {
+    settings.products.push({ name: '', price: 0, orig: 0, img: '', imgs: [], info: {} });
+    openInfo.add(settings.products[settings.products.length - 1]);
+    saveSettings();
+  }
+  $$('.src-tab').forEach((b) => { b.classList.toggle('is-on', b.dataset.src === settings.source); b.setAttribute('aria-checked', String(b.dataset.src === settings.source)); });
+  $('#srcSample').hidden = own;
+  $('#srcOwnNote').hidden = !own;
+  $('#addProduct').hidden = !own;
+  $('#sampleProducts').hidden = own;
   renderCatalogPicker();
   const box = $('#basket');
   box.replaceChildren();
+  const inMode = settings.products.filter(inSource);
   settings.products.forEach((p, i) => {
-    const row = el('div', 'pitem' + (i === activeItem ? ' is-active' : ''));
+    if (!inSource(p)) return;
+    const row = el('div', 'pitem' + (p.sid ? '' : ' own') + (i === activeItem ? ' is-active' : ''));
     row.dataset.i = String(i);
     const img = el('button', 'pimg');
     img.type = 'button';
     img.title = 'เลือกรูปสินค้า';
     img.style.backgroundImage = imgOf(p) ? `url("${imgOf(p)}")` : '';
-    if (!imgOf(p)) img.append(document.createTextNode('🛍️'));
-    img.append(el('span', 'pno', String(i + 1)));
+    if (!imgOf(p)) { img.append(el('span', 'pimg-add', p.sid ? '🛍️' : '📷')); if (!p.sid) img.append(el('small', 'pimg-hint', 'เพิ่มรูป')); }
+    img.append(el('span', 'pno', String(inMode.indexOf(p) + 1)));
     const fields = el('div', 'pfields');
     const name = el('input', 'pname');
     name.placeholder = 'ชื่อสินค้า';
@@ -407,7 +461,7 @@ function renderBasket() {
     const del = el('button', 'pdel', '✕');
     del.type = 'button';
     del.setAttribute('aria-label', `ลบสินค้าชิ้นที่ ${i + 1}`);
-    del.hidden = settings.products.length <= 1;
+    del.hidden = inMode.length <= 1;
     row.append(img, fields, del);
     if (!p.sid) row.append(detailsEditor(p, i));
     box.append(row);
@@ -448,7 +502,7 @@ function renderBasket() {
       saveSettings(); renderBasket();
     });
   });
-  $('#addProduct').disabled = settings.products.length >= CONFIG.maxProducts;
+  $('#addProduct').disabled = settings.products.filter((p) => !p.sid).length >= CONFIG.maxProducts;
 }
 
 // Everything the host wants to say about their own product: features, specs, quality, guarantee...
@@ -457,7 +511,7 @@ function detailsEditor(p, i) {
   if (!p.info) p.info = {};
   if (!p.imgs) p.imgs = [];
   const d = el('details', 'pdetails');
-  d.open = openInfo.has(p);
+  d.open = openInfo.has(p) || (settings.source === 'own' && settings.products.filter((x) => !x.sid).length === 1 && infoFilled(p) < 3);
   d.addEventListener('toggle', () => { if (d.open) openInfo.add(p); else openInfo.delete(p); });
   const sum = el('summary');
   const count = () => `📝 รายละเอียดสินค้า · กรอกแล้ว ${infoFilled(p)}/${INFO_FIELDS.length}`;
@@ -611,26 +665,37 @@ function renderHistory() {
 /* ---------------- briefing before the live ---------------- */
 let nextMissions = null;
 const DIFF_LABEL = { easy: 'ง่าย', normal: 'ปกติ', hard: 'ยาก', extreme: 'นรก' };
-// One selling cycle per product: 5 minutes normally, shorter so it fits 2- and 5-minute sessions.
+// Time slots so every product in the basket gets its turn: an opening, one slot per product
+// (repeating when there is time left), and a closing. Short sessions get shorter slots.
 const STEP_SECS = [60, 55, 50, 60, 40, 35];
-const cycleSec = (totalSec) => clamp(totalSec - 85, 60, 300);
+function salesSchedule(totalSec, n) {
+  const open = totalSec <= 300 ? 20 : 25, close = totalSec <= 300 ? 30 : 60;
+  const end = totalSec - close;
+  const slot = clamp((end - open) / Math.max(1, n), 30, 300);
+  const slots = [];
+  for (let s = open, i = 0; s < end - 10; s += slot, i++) slots.push({ start: s, end: Math.min(end, s + slot), idx: i % Math.max(1, n) });
+  if (!slots.length) slots.push({ start: open, end, idx: 0 });
+  return { open, close, slot, slots, fits: new Set(slots.map((x) => x.idx)).size };
+}
+const cycleSec = (totalSec) => salesSchedule(totalSec, products().length).slot;
 const durLabel = (s) => (s >= 60 ? `${Math.round(s / 6) / 10} นาที`.replace('.0 ', ' ') : `${Math.round(s)} วิ`);
 function planRows() {
   const list = products();
   const total = (rehearsal() ? settings.minutes : 15) * 60;
-  const cyc = cycleSec(total);
+  const sch = salesSchedule(total, list.length);
+  const cyc = sch.slot;
   const k = cyc / 300;
-  const rows = [['0:00–0:25', 'เปิดไลฟ์: ประโยคดึงคน + ทักทายคนที่เข้ามา']];
+  const rows = [[`0:00–${fmtTime(sch.open)}`, 'เปิดไลฟ์: ประโยคดึงคน + ทักทายคนที่เข้ามา']];
   const steps = ['เล่าปัญหาลูกค้า แล้วบอกจุดเด่นที่แก้ปัญหานั้น', 'โชว์สินค้าให้เห็นจริง (สาธิต ซูมใกล้)', 'สร้างความเชื่อ: ยอดขาย รีวิว ประสบการณ์',
     'บอกราคา: ราคาปกติ → ของแถม → ราคาไลฟ์', 'เร่ง + ชวนกดตะกร้า บอกเบอร์สินค้า', 'ตอบคอมเมนต์ที่ค้าง แล้วไปสินค้าถัดไป'];
   rows.push([`ทุก ${durLabel(cyc)}`, `วนรอบขายสินค้าทีละชิ้น: ${steps.map((x, i) => `${x} (${durLabel(STEP_SECS[i] * k)})`).join(' → ')}`]);
-  const cycles = Math.max(1, Math.floor((total - 85) / cyc));
-  for (let i = 0; i < Math.min(cycles, 6); i++) {
-    const p = list[i % list.length];
-    rows.push([`${fmtTime(25 + i * cyc)}–${fmtTime(25 + (i + 1) * cyc)}`, `ขาย “${p.name}” ราคาไลฟ์ ฿${money(num(p.price))}`]);
-  }
-  if (cycles > 6) rows.push(['ต่อจากนั้น', 'วนขายสินค้าในตะกร้าแบบเดิมจนเกือบหมดเวลา']);
-  rows.push(['นาทีสุดท้าย', 'สรุปโปรทั้งหมด นับถอยหลัง ปิดการขาย ขอบคุณผู้ชม']);
+  sch.slots.slice(0, 8).forEach((x) => {
+    const p = list[x.idx];
+    rows.push([`${fmtTime(x.start)}–${fmtTime(x.end)}`, `คิวขายชิ้นที่ ${x.idx + 1}: “${p.name}” ฿${money(num(p.price))}${list.length > 1 ? ' (กด ‹ › เปลี่ยนตะกร้าให้ตรงคิว)' : ''}`]);
+  });
+  if (sch.slots.length > 8) rows.push(['ต่อจากนั้น', 'วนขายสินค้าตามคิวแบบเดิมจนเกือบหมดเวลา']);
+  if (sch.fits < list.length) rows.push(['⚠️', `เวลา ${minLabel(total / 60)} ขายได้ประมาณ ${sch.fits} จาก ${list.length} ชิ้น เพิ่มเวลาไลฟ์ถ้าอยากขายครบทุกชิ้น`]);
+  rows.push([`${fmtTime(total - sch.close)}–${fmtTime(total)}`, 'ช่วงท้าย: สรุปโปรทั้งหมด นับถอยหลัง ปิดการขาย ขอบคุณผู้ชม']);
   return rows;
 }
 
@@ -717,9 +782,26 @@ function openBrief() {
   $('#briefMissions').hidden = !rehearsal();
   $('#briefPlan').replaceChildren(...planRows().map(([time, text]) => { const li = el('li'); li.append(el('span', 'pl-time', time), document.createTextNode(text)); return li; }));
   $('#briefProducts').replaceChildren(...products().map(productBrief));
-  $('#briefTechs').replaceChildren(...TECHNIQUES.filter(([key]) => settings.skin === 'tiktok' || key !== 'honest').map(([key, title, why]) => {
+  briefTechs = pickTechs();
+  renderBriefTechs();
+}
+
+// 5 techniques for this session, picked at random: 2 basics and 3 professional techniques.
+let briefTechs = null;
+function pickTechs() {
+  const p = pinned() || products()[0];
+  const vals = { name: shortName(p), price: money(num(p?.price)), orig: money(num(p?.orig) || num(p?.price)) };
+  const shuffle = (a) => a.map((x) => [Math.random(), x]).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
+  const basics = shuffle(TECHNIQUES.filter(([key]) => settings.skin === 'tiktok' || key !== 'honest')).slice(0, 2)
+    .map(([key, title, why]) => ({ key, title, why, line: techniqueExample(key) }));
+  const pros = shuffle(PRO_TIPS.filter((x) => x.when !== 'closing' || settings.minutes >= 5)).slice(0, 3)
+    .map((x) => ({ key: x.key, title: x.title, why: x.how, line: fillTip(x.line, vals), pro: true }));
+  return shuffle([...basics, ...pros]);
+}
+function renderBriefTechs() {
+  $('#briefTechs').replaceChildren(...briefTechs.map((x) => {
     const li = el('li');
-    li.append(el('b', null, title), el('span', null, why), el('q', null, techniqueExample(key)));
+    li.append(el('b', null, `${x.pro ? '⭐ ' : ''}${x.title}`), el('span', null, x.why), el('q', null, x.line));
     return li;
   }));
 }
@@ -739,7 +821,9 @@ const newBucket = () => ({ aN: 0, speakN: 0, eSum: 0, faceN: 0, seen: 0, facing:
 const sensor = (k, state) => { const li = $(`#sensors li[data-k="${k}"]`); if (li) li.dataset.state = state; };
 const bind = (key, val) => S.ui?.querySelectorAll(`[data-bind="${key}"]`).forEach((e) => (e.textContent = val));
 const uiq = (sel) => S.ui.querySelector(sel);
-const products = () => settings.products.filter((p) => p.name.trim());
+// Products used in the live: the host's own products, or the sample products (step 2 choice).
+const inSource = (p) => (settings.source === 'own' ? !p.sid : !!p.sid);
+const products = () => settings.products.filter((p) => inSource(p) && p.name.trim());
 const pinned = () => products()[S.pin] || products()[0];
 const lastMove = (k) => { const a = S.moves?.[k]; return a && a.length ? a[a.length - 1] : -Infinity; };
 
@@ -1293,10 +1377,10 @@ function renderLiveTranscript() {
 
 /* ---------------- coach panel: missions, checklist, hints, notes ---------------- */
 // Products the host can realistically cover: about one per 5 minutes (the brief's selling plan).
-const coverableProducts = () => products().slice(0, Math.max(1, Math.floor(settings.minutes / 5)));
+const coverableProducts = () => products().slice(0, salesSchedule(settings.minutes * 60, products().length).fits);
 function newMissions() {
   const infos = coverableProducts().map(infoOf).filter(Boolean);
-  const facts = { points: infos.reduce((a, i) => a + i.points.length, 0), specs: infos.reduce((a, i) => a + i.specs.length, 0) };
+  const facts = { points: infos.reduce((a, i) => a + i.points.length, 0), specs: infos.reduce((a, i) => a + i.specs.length, 0), products: coverableProducts().length };
   return pickMissions({ minutes: settings.minutes, diff: settings.difficulty, skin: settings.skin, facts });
 }
 
@@ -1385,6 +1469,7 @@ function missionValue(m) {
     case 'superfan': return S.superfans || 0;
     case 'tough': return S.toughAnswered || 0;
     case 'pname': return S.nameMentions || 0;
+    case 'allproducts': return Object.values(S.pinSecs || {}).filter((v) => v >= 20).length;
     case 'features': return productProgress().features;
     case 'specs': return productProgress().specs;
     case 'quality': return productProgress().quality ? 1 : 0;
@@ -1415,6 +1500,11 @@ function renderNotes() {
     lines.push([`• โชว์: ${cat.demo}`]);
   }
   if (list.length > 1) {
+    const sch = S.sched || salesSchedule((rehearsal() ? settings.minutes : 15) * 60, list.length);
+    lines.push(['⏰ คิวขายสินค้า', 'np-head']);
+    sch.slots.slice(0, 8).forEach((x) => lines.push([`${fmtTime(x.start)} → ชิ้นที่ ${x.idx + 1} ${shortName(list[x.idx])}`]));
+  }
+  if (list.length > 1) {
     lines.push(['สินค้าอื่นในตะกร้า (กด ‹ › เพื่อสลับ)', 'np-head']);
     list.forEach((x, i) => { if (x !== p) lines.push([`${i + 1}. ${x.name} · ฿${money(num(x.price))}`]); });
   }
@@ -1430,11 +1520,11 @@ function stageFor(t) {
   const left = S.limit - t;
   if (S.flash?.active && S.flash.type === 'flash') return `แฟลชเซล! ประกาศราคา ฿${money(S.flash.price)} นับถอยหลัง แล้วชวนกดตะกร้าซ้ำ`;
   if (S.flash?.active) return 'คนกำลังออก: ถามคำถามให้พิมพ์ตอบ หรือแจกโค้ดส่วนลดตอนนี้';
-  if (left <= 60) return `ช่วงสุดท้าย: สรุปโปร “${info.promo || 'ราคาพิเศษในไลฟ์'}” แล้วนับถอยหลังปิดการขาย`;
-  if (t < 25) return `เปิดไลฟ์: “${info.tagline || cat.talk[0]}” แล้วทักทายคนที่เข้ามา`;
-  const cyc = cycleSec(S.limit);
-  const k = cyc / 300;
-  const pos = ((t - 25) % cyc) / k; // position on the 5-minute template
+  const sch = S.sched || salesSchedule(S.limit, products().length);
+  if (left <= sch.close) return `ช่วงสุดท้าย: สรุปโปร “${info.promo || 'ราคาพิเศษในไลฟ์'}” แล้วนับถอยหลังปิดการขาย`;
+  if (t < sch.open) return `เปิดไลฟ์: “${info.tagline || cat.talk[0]}” แล้วทักทายคนที่เข้ามา`;
+  const slot = sch.slots.find((x) => t >= x.start && t < x.end) || sch.slots[sch.slots.length - 1];
+  const pos = ((t - slot.start) / Math.max(1, slot.end - slot.start)) * 300; // position on the 5-minute template
   if (pos < 60) return `เล่าปัญหาลูกค้า แล้วบอกจุดเด่น: ${info.points?.[0] || cat.talk[0]}`;
   if (pos < 115) return `โชว์สินค้า: ${info.demo || cat.demo}`;
   if (pos < 165) return `สร้างความเชื่อ: ${info.proof || 'เล่ารีวิวลูกค้าหรือประสบการณ์ตัวเอง'}`;
@@ -1506,7 +1596,12 @@ function proTipTick(t) {
   else if (S.viewersTrend < -0.1) pool = free('drop');
   else if (t > 150 && !S.purchases) pool = free('nobuy');
   else if (t > 170 && t - (S.recapAt ?? 0) > 200) { pool = PRO_TIPS.filter((x) => x.when === 'recap'); S.recapAt = t; }
-  else pool = [...free('pitch'), ...free('offer'), ...free('any')];
+  else {
+    // this session's techniques from the brief come first, one at a time
+    const ft = S.focusTechs?.shift();
+    if (ft) { S.proAt = t; showHint(`🎯 เทคนิครอบนี้: ${ft.title} — “${ft.line}”`, 'pro'); return; }
+    pool = [...free('pitch'), ...free('offer'), ...free('any')];
+  }
   const tip = pool?.length ? pick(pool) : null;
   if (!tip) return;
   S.proAt = t;
@@ -1581,6 +1676,20 @@ function initPrompterControls() {
   $('#pinPrev').addEventListener('click', () => switchPin(-1));
   $('#pinNext').addEventListener('click', () => switchPin(1));
 }
+// Each product has its time slot: count time on each, and nudge the host to switch when the next one is due.
+function productTurn(t) {
+  S.pinSecs[S.pin] = (S.pinSecs[S.pin] || 0) + 1;
+  const list = products();
+  const ctl = $('#pinCtl');
+  if (list.length < 2 || !rehearsal() || !S.sched) return;
+  const slot = S.sched.slots.find((x) => t >= x.start && t < x.end);
+  if (!slot || slot.idx === S.pin) { ctl.classList.remove('nudge'); return; }
+  ctl.classList.add('nudge');
+  if (t - (S.turnHintAt ?? -99) < 20) return;
+  S.turnHintAt = t;
+  cheer(`⏰ ถึงคิวขายชิ้นที่ ${slot.idx + 1}: ${shortName(list[slot.idx])} — กด ${slot.idx > S.pin ? '›' : '‹'} เพื่อเปลี่ยนตะกร้า`, 'big');
+}
+
 function switchPin(d) {
   const n = products().length;
   if (n < 2) return;
@@ -1719,6 +1828,9 @@ function beginSession() {
   setMuted(!settings.sfx || !rehearsal());
   if (hasFeature('tough')) S.tough = { queue: toughQuestions(infoOf(pinned()), money(num(pinned()?.price))), next: 25, cur: null };
   S.limit = (rehearsal() ? settings.minutes : (S.liveMinutes || CONFIG.liveMaxMinutes)) * 60;
+  S.sched = salesSchedule(S.limit, products().length);
+  S.pinSecs = {};
+  S.focusTechs = (briefTechs || []).slice();
   S.viewers = rehearsal() ? DIFF[settings.difficulty].start : 0;
   if (settings.record) startRecording();
   navigator.wakeLock?.request('screen').then((w) => (S.wake = w)).catch(() => {});
@@ -1760,6 +1872,7 @@ function onSecond(t) {
     audienceActions(t);
     updateSpecials(t);
     toughTick(t);
+    productTurn(t);
     if (S.P > 0.75 && S.goodStreak >= 15 && t > 40 && t - S.bigGiftAt > 45) bigGift(S.P > 0.88 ? 4 : S.P > 0.8 ? 3 : 2, t);
     if (S.combo && (silenceRun() >= 6 || t - S.lastGoodAt > 30)) { S.combo = 0; renderCombo(); }
     maybeSuperfan(t, null, false);

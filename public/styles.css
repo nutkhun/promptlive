@@ -490,6 +490,25 @@ textarea { min-height: 200px; line-height: 1.65; resize: vertical; }
 .ladder li small { font-size: .7rem; opacity: .85; }
 .ladder li.on { opacity: 1; background: var(--live); color: #fff; }
 
+/* ---------- multi-product queue, technique shuffle ---------- */
+.tech-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.pin-ctl.nudge { box-shadow: 0 0 0 3px #ffcf4a; animation: nudge 1s ease-in-out infinite; }
+@keyframes nudge { 50% { transform: scale(1.12); } }
+
+/* ---------- step 2: own products or samples ---------- */
+.lbl-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+#randomPick { flex: none; border-radius: 999px; }
+.cat.is-spin { border-color: var(--live); background: var(--live-soft); transform: scale(1.04); transition: transform .06s; }
+.src-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.src-tab { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; background: var(--panel); border: 1.5px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+.src-tab b { font-family: var(--display); font-weight: 700; }
+.src-tab small { color: var(--muted); font-size: .8rem; line-height: 1.35; }
+.src-tab.is-on { border-color: var(--live); background: var(--live-soft); box-shadow: 0 0 0 1px var(--live) inset; }
+@media (max-width: 420px) { .src-tabs { grid-template-columns: 1fr; } }
+.pitem.own .pimg { border-color: var(--live); flex-direction: column; gap: 2px; }
+.pimg-add { font-size: 1.6rem; line-height: 1; }
+.pimg-hint { font-size: .72rem; color: var(--live-ink); font-weight: 700; }
+
 /* ---------- account, credits, dashboard ---------- */
 .account { flex-wrap: wrap; border-radius: 22px; }
 .acc-row { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 4px 2px; }
