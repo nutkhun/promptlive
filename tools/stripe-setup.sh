@@ -20,6 +20,10 @@ echo "วาง Stripe Secret key แล้วกด Enter (ตัวอัก�
 echo "  รับเงินจริง: sk_live_... หรือ rk_live_...   ทดสอบ: sk_test_... หรือ rk_test_..."
 read -rs KEY
 echo
+KEY="$(printf '%s' "$KEY" | tr -d '[:space:]')"
+# pasted twice by accident: keep one copy
+HALF=$(( ${#KEY} / 2 ))
+if [ $(( ${#KEY} % 2 )) -eq 0 ] && [ "${KEY:0:$HALF}" = "${KEY:$HALF}" ]; then KEY="${KEY:0:$HALF}"; echo "ℹ️  วางคีย์ซ้ำ 2 ครั้ง ใช้ครั้งเดียวให้แล้ว"; fi
 case "$KEY" in
   sk_live_*|rk_live_*) MODE="LIVE (รับเงินจริง)" ;;
   sk_test_*|rk_test_*) MODE="TEST (ทดสอบ)" ;;
