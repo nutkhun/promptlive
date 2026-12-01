@@ -17,6 +17,7 @@
     <div class="adm-brand"><img src="/brand/logo.png" alt="PromptLive" width="1000" height="169"><span>Admin</span></div>
     <div class="adm-actions">
       <span class="muted" id="updated">กำลังโหลด...</span>
+      <a class="ghost small inbox-link" href="#inbox" id="inboxLink">💬 ข้อความ<span class="inbox-badge" id="inboxBadge" hidden></span></a>
       <button type="button" class="ghost small" id="refresh">รีเฟรช</button>
       <a class="ghost small" href="/admin/logout">ออกจากระบบ</a>
     </div>
@@ -41,6 +42,22 @@
     <div class="tiles" id="bizTiles"></div>
   </section>
 
+  <section class="card" id="inbox">
+    <div class="adm-row"><h2>💬 ข้อความจากผู้ใช้ <span class="pill bad" id="inboxUnread" hidden></span></h2><span class="muted">ผู้ใช้ส่งจากปุ่ม “แชตกับแอดมิน” ในแอป · อัปเดตเองทุก 15 วินาที</span></div>
+    <div class="inbox">
+      <ul class="inbox-list" id="inboxList" aria-label="บทสนทนา"></ul>
+      <div class="inbox-thread">
+        <div class="it-head" id="itHead"><span class="muted">เลือกบทสนทนาทางซ้าย หรือกด “💬 แชตกับผู้ใช้นี้” ในข้อมูลผู้ใช้</span></div>
+        <div class="it-msgs" id="itMsgs" aria-live="polite"></div>
+        <form class="it-form" id="itForm" hidden>
+          <textarea id="itInput" rows="2" maxlength="2000" placeholder="พิมพ์ตอบกลับ... (Ctrl/⌘ + Enter เพื่อส่ง)" aria-label="ข้อความตอบกลับ"></textarea>
+          <button type="submit" class="cta" id="itSend">ส่ง</button>
+        </form>
+        <p class="note" id="itNote" role="status"></p>
+      </div>
+    </div>
+  </section>
+
   <section class="card">
     <div class="adm-row">
       <h2>ผู้ใช้ทั้งหมด</h2>
@@ -59,6 +76,7 @@
         <label class="switch"><input type="checkbox" id="upRec"> <span>⭐ แนะนำ: ผู้มีแววเป็นนักไลฟ์มืออาชีพ</span></label>
         <div class="field"><label for="upNote">โน้ตของแอดมิน</label><textarea id="upNote" rows="2"></textarea></div>
         <button type="button" class="cta" id="upSave">บันทึก</button>
+        <button type="button" class="ghost small" id="upChat">💬 แชตกับผู้ใช้นี้</button>
         <p class="note" id="upMsg" role="status"></p>
       </div>
       <dl class="up-stats" id="upStats"></dl>

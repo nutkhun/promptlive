@@ -2968,6 +2968,15 @@ async function initAuth() {
   $('#signOut').addEventListener('click', signOut);
   $('#openBuy').addEventListener('click', () => openBuy());
   $('#openDash').addEventListener('click', openDashboard);
+  $('#openChat').addEventListener('click', openChat);
+  $('#chatClose').addEventListener('click', closeChat);
+  $('#chatModal').addEventListener('click', (e) => { if (e.target === $('#chatModal')) closeChat(); });
+  $('#chatForm').addEventListener('submit', (e) => { e.preventDefault(); sendChat(); });
+  $('#chatInput').addEventListener('input', growChatInput);
+  $('#chatInput').addEventListener('keydown', (e) => {
+    // desktop: Enter sends, Shift+Enter is a new line; phones keep Enter for new lines
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); sendChat(); }
+  });
   $('#openAdmin').addEventListener('click', () => { location.href = '/admin/'; });
   $('#dashBack').addEventListener('click', () => { showScreen('home'); renderHome(); });
   $('#reviewBack').addEventListener('click', () => openDashboard());
@@ -3079,6 +3088,7 @@ function setAccount(user, progress, acct) {
   $('#accName').textContent = user.name || user.email;
   $('#accEmail').textContent = user.email;
   $('#accPic').src = user.picture || '/icons/icon-192.png';
+  pollUnread();
   if (progress) mergeProgress(progress);
   if (user.shop) setShop(user.shop, false);
   else if (store.get('pl.shop', '')) setShop(store.get('pl.shop', ''), true);
@@ -3107,6 +3117,7 @@ async function signOut() {
   await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
   try { window.google?.accounts?.id?.disableAutoSelect(); } catch { /* not loaded */ }
   account = null;
+  closeChat(); chatMsgs = []; chatLast = 0; chatUnread = 0; renderChatBadge();
   // progress is saved in the account; clear it from this device so the next person starts fresh
   store.set('pl.history', []);
   $('#account').hidden = true;
@@ -3559,6 +3570,148 @@ function renderReview(rv) {
     card(null, det);
   }
   $('#reviewBody').replaceChildren(...cards);
+}
+
+/* ---------------- chat with the admins ---------------- */
+let chatMsgs = [];
+let chatLast = 0;
+let chatUnread = 0;
+let chatTimer = null;
+let chatBusy = false;
+const chatIsOpen = () => !$('#chatModal').hidden;
+
+function renderChatBadge() {
+  const b = $('#chatBadge');
+  b.hidden = !chatUnread;
+  b.textContent = chatUnread > 9 ? '9+' : String(chatUnread);
+  $('#openChat').setAttribute('aria-label', chatUnread ? `แชตกับแอดมิน มีข้อความใหม่ ${chatUnread} ข้อความ` : 'แชตกับแอดมิน');
+}
+
+async function pollUnread() {
+  if (!authOn || !account || chatIsOpen()) return;
+  try {
+    const r = await fetch('/api/chat/unread', { cache: 'no-store' });
+    if (!r.ok) return;
+    const j = await r.json();
+    const before = chatUnread;
+    chatUnread = j.unread || 0;
+    renderChatBadge();
+    if (chatUnread > before) toastHome('💬 แอดมินตอบข้อความของคุณแล้ว กดปุ่ม “แชตกับแอดมิน” เพื่ออ่าน');
+  } catch { /* offline */ }
+}
+// check for replies now and then while the app is open on the home screen
+setInterval(() => { if (document.visibilityState === 'visible' && !$('#home').hidden) pollUnread(); }, 45000);
+
+const chatTime = (ms) => new Date(ms).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+const chatDay = (ms) => {
+  const d = new Date(ms), now = new Date();
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === now.toDateString()) return 'วันนี้';
+  if (d.toDateString() === y.toDateString()) return 'เมื่อวาน';
+  return d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+};
+
+function renderChat() {
+  const list = $('#chatList');
+  const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+  const out = [];
+  const hello = el('div', 'chat-msg them');
+  hello.append(el('span', 'chat-who', 'ทีมงาน PromptLive'), el('p', null, 'สวัสดีค่ะ 👋 มีคำถามเรื่องการใช้งาน เครดิต การชำระเงิน หรือเจอปัญหาตรงไหน พิมพ์บอกเราได้เลย ทีมงานจะตอบกลับในแชตนี้ค่ะ'));
+  out.push(hello);
+  let day = '';
+  chatMsgs.forEach((m) => {
+    const d = chatDay(m.created_at);
+    if (d !== day) { day = d; out.push(el('div', 'chat-day', d)); }
+    const b = el('div', `chat-msg ${m.from_admin ? 'them' : 'me'}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}`);
+    if (m.from_admin) b.append(el('span', 'chat-who', 'แอดมิน'));
+    b.append(el('p', null, m.body));
+    b.append(el('time', null, m.failed ? 'ส่งไม่สำเร็จ' : m.pending ? 'กำลังส่ง...' : `${chatTime(m.created_at)}${!m.from_admin && m.read_at ? ' · อ่านแล้ว' : ''}`));
+    out.push(b);
+  });
+  list.replaceChildren(...out);
+  if (nearBottom || !list.dataset.ready) { list.scrollTop = list.scrollHeight; list.dataset.ready = '1'; }
+}
+
+async function loadChat(full = false) {
+  if (chatBusy || !account) return;
+  chatBusy = true;
+  try {
+    const r = await fetch(`/api/chat?after=${full ? 0 : chatLast}`, { cache: 'no-store' });
+    if (r.status === 401) { $('#chatNote').textContent = 'กรุณาเข้าสู่ระบบอีกครั้ง'; return; }
+    if (!r.ok) { $('#chatNote').textContent = 'โหลดข้อความไม่ได้ ลองอีกครั้ง'; return; }
+    const j = await r.json();
+    if (full) chatMsgs = chatMsgs.filter((m) => m.pending || m.failed);
+    const known = new Set(chatMsgs.map((m) => m.id));
+    const fresh = (j.messages || []).filter((m) => !known.has(m.id));
+    if (full || fresh.length) {
+      chatMsgs = [...chatMsgs.filter((m) => !m.pending && !m.failed), ...fresh, ...chatMsgs.filter((m) => m.pending || m.failed)];
+      chatMsgs.sort((a, b) => (a.pending || a.failed ? 1 : 0) - (b.pending || b.failed ? 1 : 0) || a.id - b.id);
+      if (fresh.some((m) => m.from_admin) && !full) { try { sfxInit(); sfx.chime(); } catch { /* no audio */ } }
+    }
+    chatLast = Math.max(chatLast, ...chatMsgs.filter((m) => m.id && !m.pending).map((m) => m.id), 0);
+    // read receipts for my messages: re-check the whole thread now and then
+    if (!full && chatMsgs.some((m) => !m.from_admin && !m.read_at && !m.pending)) {
+      const all = await (await fetch('/api/chat?after=0', { cache: 'no-store' })).json().catch(() => null);
+      if (all?.messages) { const byId = new Map(all.messages.map((m) => [m.id, m])); chatMsgs.forEach((m) => { if (byId.has(m.id)) m.read_at = byId.get(m.id).read_at; }); }
+    }
+    $('#chatNote').textContent = '';
+    renderChat();
+  } catch { $('#chatNote').textContent = 'ไม่ได้เชื่อมต่ออินเทอร์เน็ต'; }
+  finally { chatBusy = false; }
+}
+
+function openChat() {
+  if (!authOn || !account) { toastHome('เข้าสู่ระบบก่อนเพื่อแชตกับแอดมิน'); return; }
+  $('#chatModal').hidden = false;
+  chatUnread = 0; renderChatBadge();
+  $('#chatList').dataset.ready = '';
+  renderChat();
+  loadChat(true);
+  clearInterval(chatTimer);
+  chatTimer = setInterval(() => { if (document.visibilityState === 'visible' && chatIsOpen()) loadChat(); }, 8000);
+  if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => $('#chatInput').focus(), 200);
+}
+
+function closeChat() {
+  $('#chatModal').hidden = true;
+  clearInterval(chatTimer);
+  chatTimer = null;
+}
+
+function growChatInput() {
+  const t = $('#chatInput');
+  t.style.height = 'auto';
+  t.style.height = `${Math.max(44, Math.min(140, t.scrollHeight + 2))}px`;
+}
+
+async function sendChat() {
+  const t = $('#chatInput');
+  const body = t.value.trim();
+  if (!body) return;
+  const temp = { id: 0, from_admin: 0, body, created_at: Date.now(), pending: true };
+  chatMsgs.push(temp);
+  t.value = ''; growChatInput();
+  $('#chatList').dataset.ready = '';
+  renderChat();
+  try {
+    const r = await fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ body }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      temp.pending = false; temp.failed = true;
+      $('#chatNote').textContent = j.error === 'slow_down' ? 'ส่งข้อความถี่เกินไป รอสักครู่แล้วลองใหม่' : j.error === 'too_long' ? 'ข้อความยาวเกิน 2,000 ตัวอักษร' : j.error === 'signed_out' ? 'กรุณาเข้าสู่ระบบอีกครั้ง' : 'ส่งไม่สำเร็จ ลองอีกครั้ง';
+      if (!t.value) t.value = body;
+    } else {
+      Object.assign(temp, j.message, { pending: false });
+      chatLast = Math.max(chatLast, temp.id || 0);
+      chatMsgs = chatMsgs.filter((m) => !m.failed);
+      $('#chatNote').textContent = '';
+    }
+  } catch {
+    temp.pending = false; temp.failed = true;
+    $('#chatNote').textContent = 'ไม่ได้เชื่อมต่ออินเทอร์เน็ต ข้อความยังไม่ถูกส่ง';
+    if (!t.value) t.value = body;
+  }
+  renderChat();
 }
 
 /* ---------------- intro tour: what you get from a rehearsal (first visit) ---------------- */

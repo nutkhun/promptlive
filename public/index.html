@@ -54,6 +54,7 @@
         <button type="button" class="ghost small" id="openDash">📊 แดชบอร์ด</button>
         <button type="button" class="ghost small" id="openBuy" hidden>💳 เติมเครดิต</button>
         <button type="button" class="ghost small" id="openAdmin" hidden>⚙️ หลังบ้าน</button>
+        <button type="button" class="ghost small chat-btn" id="openChat">💬 แชตกับแอดมิน<span class="chat-badge" id="chatBadge" hidden></span></button>
       </div>
     </div>
   </header>
@@ -531,6 +532,22 @@
       <button type="button" class="ghost small" id="introSkip">ข้าม</button>
       <button type="button" class="cta" id="introNext">ถัดไป</button>
     </div>
+  </div>
+</div>
+
+<div class="install chat" id="chatModal" hidden role="dialog" aria-modal="true" aria-labelledby="chatTitle">
+  <div class="install-box chat-box">
+    <div class="chat-head">
+      <span class="chat-ava" aria-hidden="true">💬</span>
+      <div class="chat-head-text"><b id="chatTitle">แชตกับแอดมิน</b><small>ทีมงาน PromptLive · ถามเรื่องใช้งาน เครดิต หรือแจ้งปัญหา</small></div>
+      <button type="button" class="ghost small" id="chatClose">ปิด</button>
+    </div>
+    <div class="chat-list" id="chatList" aria-live="polite"></div>
+    <form class="chat-form" id="chatForm">
+      <textarea id="chatInput" rows="1" maxlength="2000" placeholder="พิมพ์ข้อความถึงแอดมิน..." aria-label="ข้อความถึงแอดมิน"></textarea>
+      <button type="submit" class="cta" id="chatSend">ส่ง</button>
+    </form>
+    <p class="chat-note" id="chatNote" role="status"></p>
   </div>
 </div>
 

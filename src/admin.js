@@ -1,4 +1,5 @@
 import { ROLES, addCredits } from './billing.js';
+import { adminChat, adminUnread } from './chat.js';
 // Admin dashboard back end: password login, settings, pricing and usage summaries.
 // The dashboard page itself lives in public/admin/ and is only served after login.
 
@@ -157,6 +158,10 @@ export async function handleAdmin(request, env, url) {
   if (path.startsWith('/api/admin/')) {
     if (!authed) return json({ error: 'unauthorized' }, 401);
     if (path === '/api/admin/summary' && request.method === 'GET') return json(await summary(env));
+    if (path === '/api/admin/chats' || path === '/api/admin/chat') {
+      if (request.method === 'POST' && !sameOrigin) return json({ error: 'forbidden' }, 403);
+      return adminChat(request, env, url);
+    }
     if (path === '/api/admin/users' && request.method === 'GET') return json(await listUsers(env, url.searchParams.get('q') || ''));
     if (path === '/api/admin/user' && request.method === 'GET') return json(await userDetail(env, url.searchParams.get('id') || ''));
     if (path === '/api/admin/user' && request.method === 'POST') {
@@ -312,7 +317,7 @@ async function summary(env) {
   });
 
   return {
-    now, days, settings,
+    now, days, settings, chat_unread: await adminUnread(env),
     status: { has_key: Boolean(env.ANTHROPIC_API_KEY), has_db: Boolean(env.DB) },
     models: MODEL_CHOICES.map((m) => ({ id: m, ...PRICES[m] })),
     kpis,

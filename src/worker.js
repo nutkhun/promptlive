@@ -11,6 +11,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { handleAdmin, getSettings, todayCost, bangkokDay, priceOf } from './admin.js';
 import { handleAuth, userIdFrom, authEnabled } from './auth.js';
 import { startSession, refundUnused, sessionAllowed, createCheckout, confirmCheckout, stripeWebhook, dashboard } from './billing.js';
+import { userChat } from './chat.js';
 
 const MAX_LIVE_BODY = 40_000;
 const MAX_REPORT_BODY = 120_000;
@@ -59,6 +60,13 @@ export default {
       const row = await env.DB.prepare('SELECT review FROM sessions WHERE id = ? AND user_id = ?').bind(url.searchParams.get('id') || '', uid).first();
       if (!row?.review) return json({ error: 'not_found' }, 404);
       return new Response(row.review, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+    }
+    // Chat with the admins (signed-in users only).
+    if (path === '/api/chat' || path === '/api/chat/unread') {
+      if (request.method === 'POST' && request.headers.get('origin') !== url.origin) return json({ error: 'forbidden' }, 403);
+      const uid = authEnabled(env) ? await userIdFrom(request, env).catch(() => null) : null;
+      if (!uid) return json({ error: 'signed_out' }, 401);
+      return userChat(request, env, uid, url);
     }
     // Stripe calls this from its servers (no Origin header); it is verified by signature instead.
     if (path === '/api/stripe/webhook' && request.method === 'POST') return stripeWebhook(request, env);

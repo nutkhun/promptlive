@@ -354,6 +354,144 @@ $('#settingsForm').addEventListener('submit', async (e) => {
   note.textContent = 'บันทึกแล้ว มีผลกับผู้ใช้ภายใน 15 วินาที';
   render();
 });
+/* ---------------- inbox: chat with users ---------------- */
+let chats = [];
+let threadUser = null;   // user id of the open conversation
+let threadMsgs = [];
+const ago = (ms) => {
+  const m = Math.round((Date.now() - ms) / 60000);
+  if (m < 1) return 'เมื่อกี้';
+  if (m < 60) return `${m} นาที`;
+  if (m < 1440) return `${Math.round(m / 60)} ชม.`;
+  return new Date(ms).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
+};
+const initial = (s) => [...(s || '?').trim()][0]?.toUpperCase() || '?';
+
+function avatar(u) {
+  if (u.picture) { const im = el('img', 'ib-ava'); im.src = u.picture; im.alt = ''; im.referrerPolicy = 'no-referrer'; return im; }
+  return el('span', 'ib-ava', initial(u.name || u.email));
+}
+
+async function loadChats() {
+  try {
+    const r = await fetch('/api/admin/chats', { cache: 'no-store' });
+    if (r.status === 401) { location.reload(); return; }
+    if (!r.ok) return;
+    const j = await r.json();
+    chats = j.chats || [];
+    setUnread(j.unread || 0);
+    renderChats();
+  } catch { /* offline */ }
+}
+
+function setUnread(n) {
+  $('#inboxBadge').hidden = !n;
+  $('#inboxBadge').textContent = n > 99 ? '99+' : String(n);
+  $('#inboxUnread').hidden = !n;
+  $('#inboxUnread').textContent = `ยังไม่อ่าน ${n}`;
+  document.title = n ? `(${n}) PromptLive Admin` : 'PromptLive Admin';
+}
+
+function renderChats() {
+  const ul = $('#inboxList');
+  if (!chats.length) { ul.replaceChildren(el('li', 'empty', 'ยังไม่มีข้อความจากผู้ใช้')); return; }
+  ul.replaceChildren(...chats.map((c) => {
+    const li = el('li', `ib-item${c.user_id === threadUser ? ' on' : ''}${c.unread ? ' unread' : ''}`);
+    const b = el('button');
+    b.type = 'button';
+    const txt = el('div', 'ib-text');
+    const top = el('div', 'ib-top');
+    top.append(el('b', null, c.name || c.email || 'ผู้ใช้'), el('time', null, ago(c.last_at)));
+    const sub = el('div', 'ib-sub');
+    sub.append(el('span', null, `${c.last_from_admin ? 'คุณ: ' : ''}${c.last_body}`));
+    if (c.unread) sub.append(el('em', null, String(c.unread)));
+    txt.append(top, el('small', null, [c.shop, ROLE[c.role] || c.role].filter(Boolean).join(' · ')), sub);
+    b.append(avatar(c), txt);
+    b.addEventListener('click', () => openThread(c.user_id));
+    li.append(b);
+    return li;
+  }));
+}
+
+async function openThread(uid, scroll = false) {
+  const changed = uid !== threadUser;
+  threadUser = uid;
+  if (changed) { threadMsgs = []; $('#itMsgs').replaceChildren(el('p', 'empty', 'กำลังโหลด...')); $('#itNote').textContent = ''; }
+  try {
+    const r = await fetch(`/api/admin/chat?user=${encodeURIComponent(uid)}`, { cache: 'no-store' });
+    if (!r.ok) { $('#itMsgs').replaceChildren(el('p', 'empty', 'โหลดบทสนทนาไม่ได้')); return; }
+    const j = await r.json();
+    if (threadUser !== uid) return;
+    const u = j.user;
+    const head = el('div', 'it-who');
+    const meta = el('div');
+    meta.append(el('b', null, u.name || u.email), el('small', null, [u.email, u.shop, ROLE[u.role] || u.role, u.role === 'admin' ? '' : `${u.credits ?? 0} เครดิต`].filter(Boolean).join(' · ')));
+    const more = el('button', 'ghost small', 'ดูข้อมูลผู้ใช้');
+    more.type = 'button';
+    more.addEventListener('click', () => openUserPanel(u.id));
+    head.append(avatar(u), meta, more);
+    $('#itHead').replaceChildren(head);
+    const list = $('#itMsgs');
+    const nearBottom = changed || list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+    threadMsgs = j.messages || [];
+    renderThread();
+    if (nearBottom) list.scrollTop = list.scrollHeight;
+    $('#itForm').hidden = false;
+    if (changed) $('#itInput').focus({ preventScroll: true });
+    if (scroll) $('#inbox').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // reading cleared this user's unread messages
+    const c = chats.find((x) => x.user_id === uid);
+    if (c && c.unread) { c.unread = 0; setUnread(chats.reduce((s, x) => s + (x.unread || 0), 0)); }
+    renderChats();
+  } catch { $('#itNote').textContent = 'ไม่ได้เชื่อมต่ออินเทอร์เน็ต'; }
+}
+
+function renderThread() {
+  const list = $('#itMsgs');
+  if (!threadMsgs.length) { list.replaceChildren(el('p', 'empty', 'ยังไม่มีข้อความ เริ่มส่งข้อความหาผู้ใช้คนนี้ได้เลย ผู้ใช้จะเห็นในปุ่ม “แชตกับแอดมิน” ในแอป')); return; }
+  let day = '';
+  const out = [];
+  threadMsgs.forEach((m) => {
+    const d = new Date(m.created_at).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' });
+    if (d !== day) { day = d; out.push(el('div', 'it-day', d)); }
+    const b = el('div', `it-msg ${m.from_admin ? 'me' : 'them'}${m.pending ? ' pending' : ''}`);
+    b.append(el('p', null, m.body), el('time', null, `${new Date(m.created_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}${m.from_admin ? (m.read_at ? ' · ผู้ใช้อ่านแล้ว' : ' · ยังไม่อ่าน') : ''}`));
+    out.push(b);
+  });
+  list.replaceChildren(...out);
+}
+
+async function sendReply() {
+  const t = $('#itInput');
+  const body = t.value.trim();
+  if (!body || !threadUser) return;
+  const uid = threadUser;
+  $('#itSend').disabled = true;
+  threadMsgs.push({ id: 0, from_admin: 1, body, created_at: Date.now(), pending: true });
+  renderThread();
+  $('#itMsgs').scrollTop = $('#itMsgs').scrollHeight;
+  t.value = '';
+  try {
+    const r = await fetch('/api/admin/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ user_id: uid, body }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { $('#itNote').textContent = j.error === 'too_long' ? 'ข้อความยาวเกิน 2,000 ตัวอักษร' : 'ส่งไม่สำเร็จ ลองอีกครั้ง'; t.value = body; }
+    else $('#itNote').textContent = '';
+  } catch { $('#itNote').textContent = 'ไม่ได้เชื่อมต่ออินเทอร์เน็ต'; t.value = body; }
+  $('#itSend').disabled = false;
+  await openThread(uid);
+  loadChats();
+}
+
+$('#itForm').addEventListener('submit', (e) => { e.preventDefault(); sendReply(); });
+$('#itInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendReply(); } });
+$('#upChat').addEventListener('click', () => { if (openUser?.user?.id) openThread(openUser.user.id, true); });
+setInterval(() => {
+  if (document.visibilityState !== 'visible') return;
+  loadChats();
+  if (threadUser) openThread(threadUser); // refreshes the messages only; a reply being typed is left alone
+}, 15000);
+loadChats();
+
 setInterval(load, 60000);
 load();
 loadUsers();
