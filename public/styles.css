@@ -843,8 +843,6 @@ textarea { min-height: 200px; line-height: 1.65; resize: vertical; }
 }
 #stageBox { height: auto; }
 
-.admin-link { align-self: center; font-size: .8rem; color: var(--muted); text-decoration: none; padding: 6px 10px; }
-.admin-link:hover { color: var(--text); text-decoration: underline; }
 
 /* ---------- chat with the admins ---------- */
 .chat-btn { position: relative; }
