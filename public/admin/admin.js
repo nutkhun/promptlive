@@ -45,14 +45,7 @@ function render() {
     [2, 3, 4, 5, 6, 7, 8], 'ยังไม่มีการเรียก AI ใน 30 วันนี้');
   renderSettings();
   renderEstimate();
-  table($('#sessionsTable'), ['เวลา', 'โหมด', 'หน้าจอ', 'หมวด', 'ความยาว', 'คะแนน', 'ผู้ชมสูงสุด', 'ยอดซื้อ', 'ตอบคำถาม', 'คำต้องห้าม', 'ค่า AI', 'ถอดเสียง', 'อุปกรณ์'],
-    data.recent_sessions.map((s) => [
-      new Date(s.started_at).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }),
-      s.mode === 'live' ? 'ไลฟ์จริง' : 'ซ้อม', s.skin === 'shopee' ? 'Shopee' : 'TikTok', CAT[s.category] || s.category || '-',
-      s.ended_at ? fmtTime(s.duration_sec) : 'ไม่จบ', s.score ?? '-', n0(s.peak_viewers), n0(s.purchases),
-      s.questions ? `${s.answered}/${s.questions}` : '-', s.suspended ? `${s.violations} (ถูกตัด)` : n0(s.violations),
-      s.cost ? thb(s.cost) : '-', STT[s.stt] || '-', `${s.device === 'phone' ? 'มือถือ' : 'คอม'}${s.installed ? ' · แอป' : ''}`,
-    ]), [4, 5, 6, 7, 8, 9, 10], 'ยังไม่มีการซ้อม');
+  renderSessions();
   table($('#errorsTable'), ['เวลา', 'ส่วน', 'โมเดล', 'สถานะ', 'เวลาตอบ'],
     data.recent_errors.map((e) => [new Date(e.ts).toLocaleString('th-TH'), ROUTE[e.route] || e.route, modelLabel(e.model), e.status, `${((e.latency_ms || 0) / 1000).toFixed(1)} วิ`]),
     [4], 'ไม่มีข้อผิดพลาด');
@@ -74,13 +67,11 @@ function renderBiz() {
     ['ผู้ใช้ทั้งหมด', n0(u.users), `ใหม่ 7 วัน ${n0(u.new_7d)}`],
     ['Creator / Seller', `${n0(u.creators)} / ${n0(u.sellers)}`, `Admin ${n0(u.admins)}`],
     ['⭐ ผู้มีแวว', n0(u.recommended), 'ที่แอดมินแนะนำ'],
-    ['รายได้ 7 วัน', baht(rv.thb_7d), `30 วัน ${baht(rv.thb_30d)}`],
-    ['รายได้รวม', baht(rv.thb_all), `${n0(rv.paid_count)} รายการ`],
     ['เครดิตคงค้าง', n0(u.credits_outstanding), `≈ ${baht((u.credits_outstanding || 0) * (data.settings.credit_price_thb || 6))}`],
   ];
   $('#bizTiles').replaceChildren(...tiles.map(([l, v, sub]) => { const t = el('div', 'tile'); t.append(el('span', 't-label', l), el('span', 't-value', String(v)), el('span', 't-sub', sub)); return t; }));
   table($('#paymentsTable'), ['เวลา', 'ผู้ใช้', 'เครดิต', 'จำนวนเงิน', 'สถานะ', 'โหมด'],
-    (data.recent_payments || []).map((p) => [date(p.created_at), p.name || p.email || p.user_id, n0(p.credits), baht(p.amount_thb), { paid: 'ชำระแล้ว', open: 'รอชำระ', expired: 'หมดอายุ' }[p.status] || p.status, p.livemode ? 'จริง' : 'ทดสอบ']),
+    (data.recent_payments || []).map((p) => [date(p.created_at), p.name || p.email || p.user_id, n0(p.credits), baht(p.amount_thb), (p.status === 'open' && data.now - p.created_at > 864e5 ? 'หมดอายุ' : { paid: 'ชำระแล้ว ✅', open: 'รอชำระ ⏳', expired: 'หมดอายุ' }[p.status] || p.status), p.livemode ? 'จริง' : 'ทดสอบ']),
     [2, 3], 'ยังไม่มีการชำระเงิน');
 }
 
@@ -179,24 +170,81 @@ function renderAlert() {
 }
 
 function renderTiles() {
+  renderOverview();
+  // technical extras (kept, folded away under the overview)
   const k = data.kpis[range];
-  const label = { today: 'วันนี้', d7: '7 วัน', d30: '30 วัน' }[range];
-  const perSession = k.ai_session_count ? k.ai_cost / k.ai_session_count : 0;
   const tiles = [
-    ['ค่า AI', thb(k.cost), `${usd(k.cost)} · ${label}`],
-    ['ค่า AI ต่อการซ้อม', k.ai_session_count ? thb(perSession) : '-', k.ai_session_count ? `${usd(perSession)} · ${n0(k.ai_session_count)} การซ้อมที่ใช้ AI` : 'ยังไม่มีข้อมูล'],
-    ['จำนวนการซ้อม', n0(k.sessions), `จบครบ ${n0(k.finished)} · มือถือ ${k.sessions ? Math.round(k.phone / k.sessions * 100) : 0}%`],
-    ['เวลาที่ซ้อมรวม', `${n0(k.secs / 60)} นาที`, k.finished ? `เฉลี่ย ${fmtTime(k.secs / k.finished)} ต่อครั้ง` : ''],
-    ['คะแนนเฉลี่ย', k.avg_score != null ? Math.round(k.avg_score) : '-', 'จาก 100'],
     ['การเรียก AI', n0(k.calls), `ผิดพลาด ${k.calls ? (k.errors / k.calls * 100).toFixed(1) : 0}%`],
     ['เปิดจากแอปที่ติดตั้ง', n0(k.installed), 'จำนวนการซ้อม'],
     ['ไลฟ์ถูกตัด (คำต้องห้าม)', n0(k.suspended), 'จำนวนการซ้อม'],
+    ['ใช้บนมือถือ', `${k.sessions ? Math.round(k.phone / k.sessions * 100) : 0}%`, `${n0(k.phone)} จาก ${n0(k.sessions)} การซ้อม`],
   ];
   $('#tiles').replaceChildren(...tiles.map(([l, v, sub]) => {
     const t = el('div', 'tile');
     t.append(el('span', 't-label', l), el('span', 't-value', String(v)), el('span', 't-sub', sub));
     return t;
   }));
+}
+
+// Overview in three labelled rows: money, AI cost (users vs admin), rehearsals (users vs admin).
+function renderOverview() {
+  const o = data.overview?.[range];
+  if (!o) return;
+  const label = { today: 'วันนี้', d7: '7 วันนี้', d30: '30 วันนี้' }[range];
+  const z = { cost: 0, calls: 0, sessions: 0, secs: 0, finished: 0, people: 0, items: 0, n: 0, thb: 0, credits: 0, payers: 0 };
+  const aiU = { ...z, ...o.ai.user }, aiA = { ...z, ...o.ai.admin }, aiN = { ...z, ...o.ai.none };
+  const sU = { ...z, ...o.sessions.user }, sA = { ...z, ...o.sessions.admin }, sN = { ...z, ...o.sessions.none };
+  const paid = { ...z, ...o.paid['1'] }, paidTest = { ...z, ...o.paid['0'] };
+  const pend = { ...z, ...data.pending?.['1'] }, pendTest = { ...z, ...data.pending?.['0'] };
+  const lapsed = { ...z, ...o.lapsed };
+  const allLive = data.paid_all?.['1'] || { thb: 0, n: 0 };
+  const userAiThb = aiU.cost * fx();
+  const net = paid.thb - userAiThb;
+
+  const tile = (labelText, value, sub, cls = '') => {
+    const t = el('div', `tile ${cls}`);
+    t.append(el('span', 't-label', labelText), el('span', 't-value', value));
+    if (sub) t.append(el('span', 't-sub', sub));
+    return t;
+  };
+  const group = (icon, title, note, tiles) => {
+    const g = el('div', 'ov-group');
+    const h = el('div', 'ov-head');
+    h.append(el('h3', null, `${icon} ${title}`), el('span', 'muted', note));
+    const row = el('div', 'tiles');
+    row.append(...tiles);
+    g.append(h, row);
+    return g;
+  };
+
+  const money = group('💰', 'เงินเข้า', `${label} · นับเฉพาะการชำระจริงผ่าน Stripe`, [
+    tile('ชำระแล้ว (เงินเข้าจริง)', baht(paid.thb), `${n0(paid.n)} รายการ · ${n0(paid.credits)} เครดิต · ${n0(paid.payers)} คน`, 'good'),
+    tile('รอชำระ', baht(pend.thb), pend.n ? `${n0(pend.n)} รายการ เปิดหน้าจ่ายแล้วแต่ยังไม่จ่าย (หมดอายุใน 24 ชม.)` : 'ไม่มีรายการค้าง', pend.n ? 'warn' : ''),
+    tile('ไม่สำเร็จ / หมดอายุ', n0(lapsed.n), lapsed.n ? `รวม ${baht(lapsed.thb)} ที่ไม่ได้จ่าย` : 'ไม่มี', ''),
+    tile('หลังหักค่า AI ของผู้ใช้', baht(net), `เงินเข้า ${baht(paid.thb)} − ค่า AI ผู้ใช้ ${thb(aiU.cost)}`, net < 0 ? 'bad' : ''),
+  ]);
+  const extra = [];
+  if (paidTest.n || pendTest.n) extra.push(`โหมดทดสอบ (ไม่ใช่เงินจริง): ชำระ ${n0(paidTest.n)} รายการ ${baht(paidTest.thb)}${pendTest.n ? ` · รอ ${n0(pendTest.n)}` : ''}`);
+  extra.push(`รายได้จริงทั้งหมดตั้งแต่เปิด ${baht(allLive.thb)} (${n0(allLive.n)} รายการ)`);
+  money.append(el('p', 'ov-note', extra.join(' · ')));
+
+  const perUser = aiU.sessions ? aiU.cost / aiU.sessions : 0;
+  const ai = group('🤖', 'ค่า AI', `${label} · แยกผู้ใช้จริงกับแอดมินที่ทดสอบ`, [
+    tile('ค่า AI ผู้ใช้ (Creator/Seller)', thb(aiU.cost), `${usd(aiU.cost)} · ${n0(aiU.sessions)} การซ้อม${aiU.sessions ? ` · เฉลี่ย ${thb(perUser)}/ครั้ง` : ''}`),
+    tile('ค่า AI แอดมิน (ทดสอบ)', thb(aiA.cost), `${usd(aiA.cost)} · ${n0(aiA.sessions)} การซ้อม`, 'muted-tile'),
+    tile('ค่า AI รวม', thb(aiU.cost + aiA.cost + aiN.cost), `${usd(aiU.cost + aiA.cost + aiN.cost)}${aiN.cost ? ` · ไม่ระบุผู้ใช้ ${thb(aiN.cost)}` : ''}`),
+  ]);
+
+  const avgMin = (s) => (s.finished ? fmtTime(s.secs / s.finished) : '-');
+  const reh = group('🎬', 'การซ้อม', `${label} · ผู้ใช้จริง (ไม่รวมแอดมิน)`, [
+    tile('จำนวนการซ้อม', n0(sU.sessions), `${n0(sU.people)} คน · จบครบ ${n0(sU.finished)} · แอดมินซ้อม ${n0(sA.sessions)} ครั้ง`),
+    tile('เวลาที่ซ้อมรวม', `${n0(sU.secs / 60)} นาที`, `เฉลี่ย ${avgMin(sU)} ต่อครั้ง`),
+    tile('คะแนนเฉลี่ย', sU.avg_score != null ? String(Math.round(sU.avg_score)) : '-', 'จาก 100'),
+    tile('ขายได้ในการซ้อม (จำลอง)', `${n0(sU.items)} ชิ้น`, 'ยอดจากผู้ชมจำลอง ไม่ใช่เงินจริง'),
+  ]);
+  if (sN.sessions) reh.append(el('p', 'ov-note', `ซ้อมโดยไม่ได้ล็อกอิน (ก่อนเปิดระบบบัญชี): ${n0(sN.sessions)} ครั้ง`));
+
+  $('#overview').replaceChildren(money, ai, reh);
 }
 
 function renderBudget() {
@@ -249,7 +297,7 @@ function table(t, head, rows, numCols = [], empty = 'ไม่มีข้อม
   head.forEach((h, i) => { const th = el('th', numCols.includes(i) ? 'r' : '', h); thead.append(th); });
   const tb = t.createTBody();
   if (!rows.length) { const td = tb.insertRow().insertCell(); td.colSpan = head.length; td.className = 'empty'; td.textContent = empty; return; }
-  rows.forEach((r) => { const tr = tb.insertRow(); r.forEach((v, i) => { const td = tr.insertCell(); td.textContent = String(v); if (numCols.includes(i)) td.className = 'r'; }); });
+  rows.forEach((r) => { const tr = tb.insertRow(); r.forEach((v, i) => { const td = tr.insertCell(); if (v instanceof Node) td.append(v); else td.textContent = String(v); if (numCols.includes(i)) td.className = 'r'; }); });
 }
 
 function lastDays(n) {
@@ -355,6 +403,62 @@ $('#settingsForm').addEventListener('submit', async (e) => {
   note.textContent = 'บันทึกแล้ว มีผลกับผู้ใช้ภายใน 15 วินาที';
   render();
 });
+/* ---------------- recent rehearsals, by person ---------------- */
+let sessWho = 'all';
+const whoKey = (s) => s.user_id || 'none';
+function renderSessions() {
+  const all = data.recent_sessions || [];
+  // filter options: everyone, users only, admins, then each person (most rehearsals first)
+  const people = new Map();
+  all.forEach((s) => {
+    const k = whoKey(s);
+    const p = people.get(k) || { k, name: s.user_name || s.user_email || (s.user_id ? 'ผู้ใช้' : 'ไม่ได้ล็อกอิน'), role: s.user_role, n: 0 };
+    p.n++;
+    people.set(k, p);
+  });
+  const opts = [['all', `ทุกคน (${all.length})`], ['users', `เฉพาะผู้ใช้ ไม่รวมแอดมิน (${all.filter((s) => s.user_role && s.user_role !== 'admin').length})`], ['admins', `เฉพาะแอดมิน (${all.filter((s) => s.user_role === 'admin').length})`]];
+  [...people.values()].sort((x, y) => y.n - x.n).forEach((p) => opts.push([`u:${p.k}`, `${p.name}${p.role ? ` · ${ROLE[p.role] || p.role}` : ''} (${p.n})`]));
+  if (!opts.some(([v]) => v === sessWho)) sessWho = 'all';
+  $('#sessWho').replaceChildren(...opts.map(([v, t]) => { const o = el('option', null, t); o.value = v; o.selected = v === sessWho; return o; }));
+  const rows = all.filter((s) => sessWho === 'all' || (sessWho === 'users' ? s.user_role && s.user_role !== 'admin' : sessWho === 'admins' ? s.user_role === 'admin' : `u:${whoKey(s)}` === sessWho));
+  // summary for the selection
+  const sum = $('#sessSum');
+  sum.hidden = sessWho === 'all';
+  if (!sum.hidden) {
+    const done = rows.filter((s) => s.ended_at);
+    const scored = rows.filter((s) => s.score != null);
+    const secs = done.reduce((x, s) => x + (s.duration_sec || 0), 0);
+    const cost = rows.reduce((x, s) => x + (s.cost || 0), 0);
+    const best = scored.length ? Math.max(...scored.map((s) => s.score)) : null;
+    const tiles = [
+      ['จำนวนการซ้อม', n0(rows.length), `จบครบ ${n0(done.length)}`],
+      ['เวลาที่ซ้อมรวม', `${n0(secs / 60)} นาที`, done.length ? `เฉลี่ย ${fmtTime(secs / done.length)} ต่อครั้ง` : ''],
+      ['คะแนนเฉลี่ย', scored.length ? String(Math.round(scored.reduce((x, s) => x + s.score, 0) / scored.length)) : '-', best != null ? `สูงสุด ${best}` : ''],
+      ['ค่า AI', thb(cost), rows.length ? `เฉลี่ย ${thb(cost / rows.length)} ต่อครั้ง` : ''],
+    ];
+    sum.replaceChildren(...tiles.map(([l, v, s2]) => { const t = el('div', 'tile'); t.append(el('span', 't-label', l), el('span', 't-value', v), el('span', 't-sub', s2)); return t; }));
+  }
+  table($('#sessionsTable'), ['เวลา', 'ผู้ใช้', 'โหมด', 'หน้าจอ', 'หมวด', 'ความยาว', 'คะแนน', 'ผู้ชมสูงสุด', 'ยอดซื้อ', 'ตอบคำถาม', 'คำต้องห้าม', 'ค่า AI', 'ถอดเสียง', 'อุปกรณ์'],
+    rows.map((s) => [
+      new Date(s.started_at).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }),
+      userCell(s),
+      s.mode === 'live' ? 'ไลฟ์จริง' : 'ซ้อม', s.skin === 'shopee' ? 'Shopee' : 'TikTok', CAT[s.category] || s.category || '-',
+      s.ended_at ? fmtTime(s.duration_sec) : 'ไม่จบ', s.score ?? '-', n0(s.peak_viewers), n0(s.purchases),
+      s.questions ? `${s.answered}/${s.questions}` : '-', s.suspended ? `${s.violations} (ถูกตัด)` : n0(s.violations),
+      s.cost ? thb(s.cost) : '-', STT[s.stt] || '-', `${s.device === 'phone' ? 'มือถือ' : 'คอม'}${s.installed ? ' · แอป' : ''}`,
+    ]), [5, 6, 7, 8, 9, 10, 11], sessWho === 'all' ? 'ยังไม่มีการซ้อม' : 'ไม่มีการซ้อมของคนนี้');
+}
+function userCell(s) {
+  if (!s.user_id) return el('span', 'muted', 'ไม่ได้ล็อกอิน');
+  const b = el('button', 'who-link');
+  b.type = 'button';
+  b.append(el('b', null, s.user_name || s.user_email || 'ผู้ใช้'), el('span', `pill${s.user_role === 'admin' ? '' : ' ok'}`, ROLE[s.user_role] || s.user_role || ''));
+  b.title = [s.user_email, s.user_shop].filter(Boolean).join(' · ');
+  b.addEventListener('click', () => openUserPanel(s.user_id));
+  return b;
+}
+$('#sessWho').addEventListener('change', (e) => { sessWho = e.target.value; renderSessions(); });
+
 /* ---------------- inbox: chat with users ---------------- */
 let chats = [];
 let threadUser = null;   // user id of the open conversation

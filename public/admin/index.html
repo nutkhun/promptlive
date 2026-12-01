@@ -34,7 +34,8 @@
         <button type="button" data-range="d30" role="tab">30 วัน</button>
       </div>
     </div>
-    <div class="tiles" id="tiles"></div>
+    <div class="ov" id="overview"></div>
+    <details class="ov-more"><summary>ตัวเลขทางเทคนิคเพิ่มเติม</summary><div class="tiles" id="tiles"></div></details>
   </section>
 
   <section>
@@ -164,8 +165,12 @@
   </div>
 
   <section class="card">
-    <h2>การซ้อมล่าสุด</h2>
-    <p class="note">ไม่เก็บคำพูด วิดีโอ หรือข้อมูลส่วนตัวของผู้ใช้ เก็บเฉพาะสรุปตัวเลข</p>
+    <div class="adm-row">
+      <h2>การซ้อมล่าสุด</h2>
+      <label class="sess-filter">แสดง <select id="sessWho" aria-label="เลือกผู้ใช้"></select></label>
+    </div>
+    <p class="note">ล่าสุด 300 ครั้ง · กดชื่อเพื่อดูข้อมูลผู้ใช้ · หน้านี้แสดงเฉพาะตัวเลขสรุป ไม่แสดงคำพูดหรือวิดีโอ</p>
+    <div class="tiles sess-sum" id="sessSum" hidden></div>
     <div class="tbl-wrap"><table id="sessionsTable"></table></div>
   </section>
 

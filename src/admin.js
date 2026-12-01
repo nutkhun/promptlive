@@ -288,8 +288,11 @@ async function summary(env) {
     q(`SELECT route, model, COUNT(*) AS calls, COALESCE(SUM(cost_usd), 0) AS cost, AVG(input_tokens + cache_read_tokens + cache_write_tokens) AS avg_in,
       AVG(output_tokens) AS avg_out, AVG(latency_ms) AS avg_ms, COALESCE(SUM(status != 'ok'), 0) AS errors
       FROM ai_calls WHERE day >= ? GROUP BY route, model ORDER BY cost DESC`, days.d30),
-    q(`SELECT s.*, (SELECT COALESCE(SUM(cost_usd), 0) FROM ai_calls a WHERE a.session_id = s.id) AS cost,
-      (SELECT COUNT(*) FROM ai_calls a WHERE a.session_id = s.id) AS calls FROM sessions s ORDER BY started_at DESC LIMIT 25`),
+    q(`SELECT s.id, s.started_at, s.ended_at, s.mode, s.skin, s.category, s.duration_sec, s.score, s.peak_viewers, s.purchases, s.questions, s.answered,
+      s.violations, s.suspended, s.stt, s.device, s.installed, s.user_id, s.items, u.name AS user_name, u.email AS user_email, u.role AS user_role, u.shop AS user_shop,
+      (SELECT COALESCE(SUM(cost_usd), 0) FROM ai_calls a WHERE a.session_id = s.id) AS cost,
+      (SELECT COUNT(*) FROM ai_calls a WHERE a.session_id = s.id) AS calls
+      FROM sessions s LEFT JOIN users u ON u.id = s.user_id ORDER BY s.started_at DESC LIMIT 300`),
     q(`SELECT ts, route, model, status, latency_ms FROM ai_calls WHERE status != 'ok' ORDER BY ts DESC LIMIT 15`),
     q(`SELECT route, AVG(input_tokens) AS i, AVG(output_tokens) AS o, AVG(cache_read_tokens) AS cr, AVG(cache_write_tokens) AS cw, COUNT(*) AS n
       FROM ai_calls WHERE status = 'ok' AND day >= ? GROUP BY route`, days.d30),
@@ -302,6 +305,38 @@ async function summary(env) {
   ];
   const res = (await env.DB.batch(stmts)).map((r) => r.results);
   const pick = (i) => res[i][0] || {};
+
+  // Overview split: who used the AI and practised (users vs admins), and money paid vs still awaiting payment.
+  const since = (r) => Date.parse(`${days[r]}T00:00:00+07:00`);
+  const STALE = 24 * 3600e3; // a Stripe checkout expires after 24 hours
+  const who = "CASE WHEN u.role = 'admin' THEN 'admin' WHEN u.id IS NULL THEN 'none' ELSE 'user' END";
+  const split = [
+    ...ranges.map((r) => q(`SELECT ${who} AS who, COALESCE(SUM(a.cost_usd), 0) AS cost, COUNT(*) AS calls, COUNT(DISTINCT a.session_id) AS sessions
+      FROM ai_calls a LEFT JOIN sessions s ON s.id = a.session_id LEFT JOIN users u ON u.id = s.user_id WHERE a.day >= ? GROUP BY who`, days[r])),
+    ...ranges.map((r) => q(`SELECT ${who} AS who, COUNT(*) AS sessions, COALESCE(SUM(s.duration_sec), 0) AS secs, AVG(s.score) AS avg_score,
+      COALESCE(SUM(s.ended_at IS NOT NULL), 0) AS finished, COUNT(DISTINCT s.user_id) AS people, COALESCE(SUM(s.items), 0) AS items
+      FROM sessions s LEFT JOIN users u ON u.id = s.user_id WHERE s.day >= ? GROUP BY who`, days[r])),
+    ...ranges.map((r) => q(`SELECT livemode, COUNT(*) AS n, COALESCE(SUM(amount_thb), 0) AS thb, COALESCE(SUM(credits), 0) AS credits, COUNT(DISTINCT user_id) AS payers
+      FROM payments WHERE status = 'paid' AND paid_at >= ? GROUP BY livemode`, since(r))),
+    ...ranges.map((r) => q(`SELECT COUNT(*) AS n, COALESCE(SUM(amount_thb), 0) AS thb FROM payments
+      WHERE created_at >= ? AND (status = 'expired' OR (status = 'open' AND created_at < ?))`, since(r), now - STALE)),
+    q(`SELECT p.livemode, COUNT(*) AS n, COALESCE(SUM(p.amount_thb), 0) AS thb, COALESCE(SUM(p.credits), 0) AS credits
+      FROM payments p WHERE p.status = 'open' AND p.created_at >= ? GROUP BY p.livemode`, now - STALE),
+    q(`SELECT livemode, COALESCE(SUM(amount_thb), 0) AS thb, COUNT(*) AS n FROM payments WHERE status = 'paid' GROUP BY livemode`),
+  ];
+  const sres = (await env.DB.batch(split)).map((r) => r.results || []);
+  const byKey = (list, key) => Object.fromEntries(list.map((x) => [String(x[key]), x]));
+  const overview = {};
+  ranges.forEach((r, k) => {
+    overview[r] = {
+      ai: byKey(sres[k], 'who'),
+      sessions: byKey(sres[3 + k], 'who'),
+      paid: byKey(sres[6 + k], 'livemode'),
+      lapsed: sres[9 + k][0] || { n: 0, thb: 0 },
+    };
+  });
+  const pending = byKey(sres[12], 'livemode');
+  const paidAll = byKey(sres[13], 'livemode');
   const kpis = {};
   ranges.forEach((r, k) => { kpis[r] = { ...pick(k), ...pick(3 + k), ai_cost: pick(6 + k).cost, ai_session_count: pick(6 + k).n }; });
 
@@ -318,6 +353,7 @@ async function summary(env) {
 
   return {
     now, days, settings, chat_unread: await adminUnread(env),
+    overview, pending, paid_all: paidAll,
     status: { has_key: Boolean(env.ANTHROPIC_API_KEY), has_db: Boolean(env.DB) },
     models: MODEL_CHOICES.map((m) => ({ id: m, ...PRICES[m] })),
     kpis,
