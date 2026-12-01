@@ -543,7 +543,10 @@
       <button type="button" class="ghost small" id="chatClose">ปิด</button>
     </div>
     <div class="chat-list" id="chatList" aria-live="polite"></div>
+    <div class="chat-pending" id="chatPending" hidden></div>
     <form class="chat-form" id="chatForm">
+      <button type="button" class="chat-attach" id="chatAttach" aria-label="แนบรูปภาพหรือไฟล์" title="แนบรูปภาพหรือไฟล์ (ไม่เกิน 10 MB)">📎</button>
+      <input type="file" id="chatFile" hidden>
       <textarea id="chatInput" rows="1" maxlength="2000" placeholder="พิมพ์ข้อความถึงแอดมิน..." aria-label="ข้อความถึงแอดมิน"></textarea>
       <button type="submit" class="cta" id="chatSend">ส่ง</button>
     </form>

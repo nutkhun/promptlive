@@ -31,5 +31,9 @@
     { "name": "STT_LIMIT", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } }
   ],
   // Workers AI: Whisper speech-to-text when the phone's own recognizer gives nothing.
-  "ai": { "binding": "AI" }
+  "ai": { "binding": "AI" },
+  // Files attached to chat messages (private: served only to the user in the conversation and to admins)
+  "r2_buckets": [
+    { "binding": "CHAT_FILES", "bucket_name": "promptlive-chat" }
+  ]
 }

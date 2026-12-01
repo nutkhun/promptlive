@@ -1,5 +1,6 @@
 // PromptLive admin dashboard (only served after login).
 import { CATEGORIES } from '../data.js';
+import { ACCEPT, prepareFile, attachmentEl, uploadFile, uploadError, fmtSize, fileIcon, isImage } from '../chatfiles.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -455,34 +456,72 @@ function renderThread() {
     const d = new Date(m.created_at).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' });
     if (d !== day) { day = d; out.push(el('div', 'it-day', d)); }
     const b = el('div', `it-msg ${m.from_admin ? 'me' : 'them'}${m.pending ? ' pending' : ''}`);
-    b.append(el('p', null, m.body), el('time', null, `${new Date(m.created_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}${m.from_admin ? (m.read_at ? ' · ผู้ใช้อ่านแล้ว' : ' · ยังไม่อ่าน') : ''}`));
+    if (m.att_name) b.append(attachmentEl(m, m.localUrl || `/api/admin/chat/file/${m.id}`));
+    if (m.body) b.append(el('p', null, m.body));
+    b.append(el('time', null, `${new Date(m.created_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}${m.from_admin ? (m.read_at ? ' · ผู้ใช้อ่านแล้ว' : ' · ยังไม่อ่าน') : ''}`));
     out.push(b);
   });
   list.replaceChildren(...out);
 }
 
+let itFile = null;
+function setItFile(f) {
+  if (itFile?.url) URL.revokeObjectURL(itFile.url);
+  itFile = f;
+  const box = $('#itPending');
+  box.hidden = !f;
+  if (!f) { box.replaceChildren(); return; }
+  const thumb = isImage(f.type) ? Object.assign(el('img'), { src: f.url, alt: '' }) : el('span', 'cp-ico', fileIcon(f.type));
+  const meta = el('span', 'cp-meta');
+  meta.append(el('b', null, f.name), el('small', null, `${fmtSize(f.blob.size)} · พิมพ์ข้อความประกอบได้`));
+  const x = el('button', 'cp-x', '✕');
+  x.type = 'button';
+  x.addEventListener('click', () => setItFile(null));
+  box.replaceChildren(thumb, meta, x);
+}
+async function pickItFile(file) {
+  if (!file) return;
+  $('#itNote').textContent = '';
+  const p = await prepareFile(file);
+  if (p.error) { $('#itNote').textContent = p.error; return; }
+  setItFile({ ...p, url: URL.createObjectURL(p.blob) });
+  $('#itInput').focus({ preventScroll: true });
+}
+
 async function sendReply() {
   const t = $('#itInput');
   const body = t.value.trim();
-  if (!body || !threadUser) return;
+  const file = itFile;
+  if ((!body && !file) || !threadUser) return;
   const uid = threadUser;
   $('#itSend').disabled = true;
-  threadMsgs.push({ id: 0, from_admin: 1, body, created_at: Date.now(), pending: true });
+  const temp = { id: 0, from_admin: 1, body, created_at: Date.now(), pending: true };
+  if (file) Object.assign(temp, { att_name: file.name, att_type: file.type, att_size: file.blob.size, localUrl: file.url });
+  threadMsgs.push(temp);
   renderThread();
   $('#itMsgs').scrollTop = $('#itMsgs').scrollHeight;
   t.value = '';
+  itFile = null; $('#itPending').hidden = true; $('#itPending').replaceChildren();
   try {
-    const r = await fetch('/api/admin/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ user_id: uid, body }) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) { $('#itNote').textContent = j.error === 'too_long' ? 'ข้อความยาวเกิน 2,000 ตัวอักษร' : 'ส่งไม่สำเร็จ ลองอีกครั้ง'; t.value = body; }
+    let j;
+    if (file) j = await uploadFile(`/api/admin/chat/upload?user=${encodeURIComponent(uid)}`, file, body);
+    else {
+      const r = await fetch('/api/admin/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ user_id: uid, body }) });
+      j = { ok: r.ok, ...(await r.json().catch(() => ({}))) };
+    }
+    if (!j.ok) { $('#itNote').textContent = file ? uploadError(j) : j.error === 'too_long' ? 'ข้อความยาวเกิน 2,000 ตัวอักษร' : 'ส่งไม่สำเร็จ ลองอีกครั้ง'; t.value = body; if (file) setItFile(file); }
     else $('#itNote').textContent = '';
-  } catch { $('#itNote').textContent = 'ไม่ได้เชื่อมต่ออินเทอร์เน็ต'; t.value = body; }
+  } catch { $('#itNote').textContent = 'ไม่ได้เชื่อมต่ออินเทอร์เน็ต'; t.value = body; if (file) setItFile(file); }
   $('#itSend').disabled = false;
   await openThread(uid);
   loadChats();
 }
 
 $('#itForm').addEventListener('submit', (e) => { e.preventDefault(); sendReply(); });
+$('#itFile').accept = ACCEPT;
+$('#itAttach').addEventListener('click', () => $('#itFile').click());
+$('#itFile').addEventListener('change', (e) => { pickItFile(e.target.files[0]); e.target.value = ''; });
+$('#itInput').addEventListener('paste', (e) => { const f = [...(e.clipboardData?.files || [])][0]; if (f) { e.preventDefault(); pickItFile(f); } });
 $('#itInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendReply(); } });
 $('#upChat').addEventListener('click', () => { if (openUser?.user?.id) openThread(openUser.user.id, true); });
 setInterval(() => {

@@ -62,7 +62,7 @@ export default {
       return new Response(row.review, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
     }
     // Chat with the admins (signed-in users only).
-    if (path === '/api/chat' || path === '/api/chat/unread') {
+    if (path === '/api/chat' || path.startsWith('/api/chat/')) {
       if (request.method === 'POST' && request.headers.get('origin') !== url.origin) return json({ error: 'forbidden' }, 403);
       const uid = authEnabled(env) ? await userIdFrom(request, env).catch(() => null) : null;
       if (!uid) return json({ error: 'signed_out' }, 401);

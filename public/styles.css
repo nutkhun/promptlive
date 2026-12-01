@@ -874,3 +874,21 @@ textarea { min-height: 200px; line-height: 1.65; resize: vertical; }
 .chat-box .chat-form .cta { width: auto; flex: none; padding: 10px 18px; }
 .chat-note { margin: 0 !important; padding: 0 14px 8px; font-size: .8rem; color: var(--bad) !important; background: var(--panel); min-height: 0; }
 .chat-note:empty { display: none; }
+
+/* chat attachments */
+.chat-attach { flex: none; width: 44px; height: 44px; border-radius: 50%; border: 1.5px solid var(--line); background: var(--panel2); font-size: 1.2rem; display: grid; place-items: center; padding: 0; }
+.chat-attach:hover { border-color: var(--live); }
+.chat-pending { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--panel); }
+.chat-pending img, .chat-pending .cp-ico { flex: none; width: 48px; height: 48px; border-radius: 10px; object-fit: cover; display: grid; place-items: center; background: var(--panel2); font-size: 1.5rem; }
+.cp-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.cp-meta b { font-size: .88rem !important; font-family: var(--body) !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-meta small { color: var(--muted); font-size: .75rem; }
+.cp-x { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--panel2); font-size: .9rem; }
+.chat-msg .att, .it-msg .att { margin: 2px 0; }
+.att-img img { display: block; max-width: 100%; max-height: 280px; border-radius: 12px; object-fit: contain; background: var(--panel2); }
+.att-video video { display: block; max-width: 100%; max-height: 300px; border-radius: 12px; background: #000; }
+.att-file { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; background: var(--panel2); color: var(--text); text-decoration: none; min-width: 180px; }
+.att-ico { font-size: 1.5rem; flex: none; }
+.att-meta { display: flex; flex-direction: column; min-width: 0; }
+.att-meta b { font-size: .88rem; font-family: var(--body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.att-meta small { color: var(--muted); font-size: .74rem; }

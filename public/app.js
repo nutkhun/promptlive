@@ -4,6 +4,7 @@
 import { CATEGORIES, GENERIC_QUESTIONS, CHAT, NAMES, HANDLES, MOVES, FILLERS, RULES, RIVAL_PLATFORMS } from './data.js';
 import { CATALOG, TECHNIQUES } from './catalog.js';
 import { PRO_TIPS, MISTAKES, fillTip } from './protips.js';
+import { ACCEPT, prepareFile, attachmentEl, uploadFile, uploadError, fmtSize, fileIcon, isImage } from './chatfiles.js';
 import { LENGTHS, CHALLENGES, STATUSES, challengesFor, missionCount, statusOf, nextStatus, pickMissions, sfx, sfxInit, setMuted, music, confetti, balloons, PRAISE, NUDGE, toughQuestions } from './game.js';
 
 let PHOTO_CREDITS = {};
@@ -2973,6 +2974,13 @@ async function initAuth() {
   $('#chatModal').addEventListener('click', (e) => { if (e.target === $('#chatModal')) closeChat(); });
   $('#chatForm').addEventListener('submit', (e) => { e.preventDefault(); sendChat(); });
   $('#chatInput').addEventListener('input', growChatInput);
+  $('#chatFile').accept = ACCEPT;
+  $('#chatAttach').addEventListener('click', () => $('#chatFile').click());
+  $('#chatFile').addEventListener('change', (e) => { pickChatFile(e.target.files[0]); e.target.value = ''; });
+  $('#chatInput').addEventListener('paste', (e) => {
+    const f = [...(e.clipboardData?.files || [])][0];
+    if (f) { e.preventDefault(); pickChatFile(f); }
+  });
   $('#chatInput').addEventListener('keydown', (e) => {
     // desktop: Enter sends, Shift+Enter is a new line; phones keep Enter for new lines
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); sendChat(); }
@@ -3624,7 +3632,8 @@ function renderChat() {
     if (d !== day) { day = d; out.push(el('div', 'chat-day', d)); }
     const b = el('div', `chat-msg ${m.from_admin ? 'them' : 'me'}${m.pending ? ' pending' : ''}${m.failed ? ' failed' : ''}`);
     if (m.from_admin) b.append(el('span', 'chat-who', 'แอดมิน'));
-    b.append(el('p', null, m.body));
+    if (m.att_name) b.append(attachmentEl(m, m.localUrl || `/api/chat/file/${m.id}`));
+    if (m.body) b.append(el('p', null, m.body));
     b.append(el('time', null, m.failed ? 'ส่งไม่สำเร็จ' : m.pending ? 'กำลังส่ง...' : `${chatTime(m.created_at)}${!m.from_admin && m.read_at ? ' · อ่านแล้ว' : ''}`));
     out.push(b);
   });
@@ -3684,33 +3693,69 @@ function growChatInput() {
   t.style.height = `${Math.max(44, Math.min(140, t.scrollHeight + 2))}px`;
 }
 
+// A file waiting to be sent with the next message: { blob, name, type, url }
+let chatFile = null;
+function setChatFile(f) {
+  if (chatFile?.url) URL.revokeObjectURL(chatFile.url);
+  chatFile = f;
+  const box = $('#chatPending');
+  box.hidden = !f;
+  if (!f) { box.replaceChildren(); return; }
+  const thumb = isImage(f.type) ? Object.assign(el('img'), { src: f.url, alt: '' }) : el('span', 'cp-ico', fileIcon(f.type));
+  const meta = el('span', 'cp-meta');
+  meta.append(el('b', null, f.name), el('small', null, `${fmtSize(f.blob.size)} · พิมพ์ข้อความประกอบได้`));
+  const x = el('button', 'cp-x', '✕');
+  x.type = 'button';
+  x.setAttribute('aria-label', 'ยกเลิกไฟล์นี้');
+  x.addEventListener('click', () => setChatFile(null));
+  box.replaceChildren(thumb, meta, x);
+}
+async function pickChatFile(file) {
+  if (!file) return;
+  $('#chatNote').textContent = '';
+  const p = await prepareFile(file);
+  if (p.error) { $('#chatNote').textContent = p.error; return; }
+  setChatFile({ ...p, url: URL.createObjectURL(p.blob) });
+  $('#chatInput').focus({ preventScroll: true });
+}
+
 async function sendChat() {
   const t = $('#chatInput');
   const body = t.value.trim();
-  if (!body) return;
+  const file = chatFile;
+  if (!body && !file) return;
   const temp = { id: 0, from_admin: 0, body, created_at: Date.now(), pending: true };
+  if (file) Object.assign(temp, { att_name: file.name, att_type: file.type, att_size: file.blob.size, localUrl: file.url });
   chatMsgs.push(temp);
   t.value = ''; growChatInput();
+  chatFile = null; $('#chatPending').hidden = true; $('#chatPending').replaceChildren();
   $('#chatList').dataset.ready = '';
   renderChat();
+  $('#chatSend').disabled = true;
+  const fail = (msg) => {
+    temp.pending = false; temp.failed = true;
+    $('#chatNote').textContent = msg;
+    if (!t.value) t.value = body;
+    if (file && !chatFile) setChatFile(file); // keep the file so it can be sent again
+  };
   try {
-    const r = await fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ body }) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) {
-      temp.pending = false; temp.failed = true;
-      $('#chatNote').textContent = j.error === 'slow_down' ? 'ส่งข้อความถี่เกินไป รอสักครู่แล้วลองใหม่' : j.error === 'too_long' ? 'ข้อความยาวเกิน 2,000 ตัวอักษร' : j.error === 'signed_out' ? 'กรุณาเข้าสู่ระบบอีกครั้ง' : 'ส่งไม่สำเร็จ ลองอีกครั้ง';
-      if (!t.value) t.value = body;
-    } else {
+    let j;
+    if (file) j = await uploadFile('/api/chat/upload', file, body);
+    else {
+      const r = await fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ body }) });
+      j = { ok: r.ok, ...(await r.json().catch(() => ({}))) };
+    }
+    if (!j.ok) fail(file ? uploadError(j) : j.error === 'slow_down' ? 'ส่งข้อความถี่เกินไป รอสักครู่แล้วลองใหม่' : j.error === 'too_long' ? 'ข้อความยาวเกิน 2,000 ตัวอักษร' : j.error === 'signed_out' ? 'กรุณาเข้าสู่ระบบอีกครั้ง' : 'ส่งไม่สำเร็จ ลองอีกครั้ง');
+    else {
       Object.assign(temp, j.message, { pending: false });
       chatLast = Math.max(chatLast, temp.id || 0);
       chatMsgs = chatMsgs.filter((m) => !m.failed);
       $('#chatNote').textContent = '';
     }
   } catch {
-    temp.pending = false; temp.failed = true;
-    $('#chatNote').textContent = 'ไม่ได้เชื่อมต่ออินเทอร์เน็ต ข้อความยังไม่ถูกส่ง';
-    if (!t.value) t.value = body;
+    fail(file ? 'อัปโหลดไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่' : 'ไม่ได้เชื่อมต่ออินเทอร์เน็ต ข้อความยังไม่ถูกส่ง');
   }
+  $('#chatSend').disabled = false;
   renderChat();
 }
 

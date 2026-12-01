@@ -158,7 +158,7 @@ export async function handleAdmin(request, env, url) {
   if (path.startsWith('/api/admin/')) {
     if (!authed) return json({ error: 'unauthorized' }, 401);
     if (path === '/api/admin/summary' && request.method === 'GET') return json(await summary(env));
-    if (path === '/api/admin/chats' || path === '/api/admin/chat') {
+    if (path === '/api/admin/chats' || path === '/api/admin/chat' || path.startsWith('/api/admin/chat/')) {
       if (request.method === 'POST' && !sameOrigin) return json({ error: 'forbidden' }, 403);
       return adminChat(request, env, url);
     }

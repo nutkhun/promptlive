@@ -49,7 +49,10 @@
       <div class="inbox-thread">
         <div class="it-head" id="itHead"><span class="muted">เลือกบทสนทนาทางซ้าย หรือกด “💬 แชตกับผู้ใช้นี้” ในข้อมูลผู้ใช้</span></div>
         <div class="it-msgs" id="itMsgs" aria-live="polite"></div>
+        <div class="chat-pending" id="itPending" hidden></div>
         <form class="it-form" id="itForm" hidden>
+          <button type="button" class="chat-attach" id="itAttach" aria-label="แนบรูปภาพหรือไฟล์" title="แนบรูปภาพหรือไฟล์ (ไม่เกิน 10 MB) · วางรูปจากคลิปบอร์ดได้">📎</button>
+          <input type="file" id="itFile" hidden>
           <textarea id="itInput" rows="2" maxlength="2000" placeholder="พิมพ์ตอบกลับ... (Ctrl/⌘ + Enter เพื่อส่ง)" aria-label="ข้อความตอบกลับ"></textarea>
           <button type="submit" class="cta" id="itSend">ส่ง</button>
         </form>
