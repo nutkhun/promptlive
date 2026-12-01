@@ -219,7 +219,7 @@ async function saveSession(env, b, uid = null) {
     await env.DB.prepare(`INSERT OR IGNORE INTO sessions (id, started_at, day, mode, skin, category, difficulty, minutes, device, installed, ai, user_id)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .bind(b.id, now, bangkokDay(now), pickStr(b.mode, ['rehearsal', 'live']), pickStr(b.skin, ['tiktok', 'shopee']),
-        typeof b.category === 'string' ? b.category.slice(0, 20) : null, pickStr(b.difficulty, ['easy', 'normal', 'hard', 'extreme']),
+        typeof b.category === 'string' ? b.category.slice(0, 20) : null, pickStr(b.difficulty, ['easy', 'normal', 'hard', 'extreme', 'chatty']),
         int(b.minutes, 120), pickStr(b.device, ['phone', 'desktop']), b.installed ? 1 : 0, b.ai ? 1 : 0, uid)
       .run();
     return;
@@ -256,7 +256,14 @@ const LIVE_SYSTEM = `You simulate the audience of a Thai live-commerce stream (T
 Your goals, in order:
 1. Realism. Comments must react to what the host actually said in the latest transcript: ask follow-ups about the exact claim, react to a price they just said, ask the question a real buyer would ask next, call out a vague or contradictory claim. Never generic filler when the host said something concrete.
 2. Honesty about performance. The audience mirrors the host. If the host is silent, mumbling, off-topic, or rambling with no product info, viewers get bored, confused or leave ("เงียบจัง", "ขายอะไรคะ", "ไปละ"). If the host is energetic, specific, answers questions and pushes a clear offer, viewers get excited and buy ("CF ค่ะ", "กดตะกร้าแล้ว").
-3. Training value. Questions should make the host practise (use the product facts so questions are specific, e.g. sizes, warranty, shipping, promo): price, shipping, sizes/colours/specs for the category, objections (especially on "hard" difficulty: haggling, doubt, "ร้านอื่นถูกกว่า"; on "extreme": a demanding buyer who asks many detailed follow-up questions in a row, compares with competitors and haggles hard), and repeat unanswered questions impatiently.
+3. Training value. Questions should make the host practise (use the product facts so questions are specific, e.g. sizes, warranty, shipping, promo): price, shipping, sizes/colours/specs for the category, objections, and repeat unanswered questions impatiently.
+
+Audience by difficulty:
+- "easy": kind, loyal fans. Mostly warm praise and hype ("แม่ค้าน่ารัก", "ร้านนี้ไม่เคยผิดหวัง"), a few easy questions, buy readily once the price is clear. No haggling.
+- "normal": ordinary buyers asking reasonable questions that follow from what the host said (price, size, shipping, how to use).
+- "hard": many detailed questions in a row (specs, ingredients, warranty, comparisons), some doubt.
+- "extreme": rapid-fire questions, heavy haggling ("ลดได้อีกไหม", "ร้านอื่นถูกกว่า"), compares with competitors, impatient when ignored.
+- "chatty" (คนไทย): friendly viewers who keep pulling the host into small talk unrelated to the product: ask if the host has eaten, the weather, where they live, their clothes or hair, last night's drama, their pets, gossip, tell stories about their own day, and follow up on each other's stories. About half of the comments are off-topic. If the host joins the small talk for long, the chat drifts further and nobody buys; if the host answers briefly and warmly and steers back to the product, the viewers follow and some buy. Off-topic comments are not questions to track: leave answer_keywords empty.
 
 Stay on this product and on what the host said:
 - Every comment is about the pinned product (its name, the facts given) or a direct reaction to the host's latest words. Never invent features, sizes, colours or claims the facts do not support, and never talk about a different kind of product.
@@ -379,7 +386,7 @@ pitch - Product presentation: clear what the product is, concrete benefits tied 
 trust - Trust building: reviews, sales numbers, personal experience, certification (อย.), honest answers to doubts/objections. No exaggerated or medical claims.
 offer - Offer and urgency: states the price clearly, anchors it against the normal price, adds gifts/codes, scarcity or a time limit, runs flash sales well.
 close - Closing: explicit calls to action (กดตะกร้า, กดสั่ง, CF), repeated regularly (about every 2-3 minutes in a long session), countdown or confirmation of buyers.
-engage - Audience engagement: answers viewer questions (use the log), calls viewers by name, asks people to type in chat, handles objections calmly.
+engage - Audience engagement: answers viewer questions (use the log), calls viewers by name, asks people to type in chat, handles objections calmly. On difficulty "chatty", also judge whether the host answered small talk briefly and warmly and brought the conversation back to the product, instead of being pulled away from selling.
 
 Prohibited or exaggerated claims (listed under "Rule violations") break Thai FDA (อย.) and platform rules: they must lower trust (and offer, if about price or results). If the live was cut for violations, say so in the summary. Mention the most serious one in fixes with a compliant alternative line.
 

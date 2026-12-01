@@ -890,3 +890,5 @@ textarea { min-height: 200px; line-height: 1.65; resize: vertical; }
 .att-meta { display: flex; flex-direction: column; min-width: 0; }
 .att-meta b { font-size: .88rem; font-family: var(--body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
 .att-meta small { color: var(--muted); font-size: .74rem; }
+
+.cm.offtopic .cm-text { font-style: italic; }

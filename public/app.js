@@ -146,7 +146,7 @@ let settings = { ...DEFAULTS, ...store.get('pl.settings', {}) };
 const minLabel = (m) => (m === 60 ? '1 ชั่วโมง' : `${m} นาที`);
 const hasFeature = (f) => settings.mode === 'rehearsal' && challengesFor(settings.minutes, settings.difficulty).includes(f);
 if (!LENGTHS.includes(settings.minutes)) settings.minutes = LENGTHS.reduce((a, b) => (Math.abs(b - settings.minutes) < Math.abs(a - settings.minutes) ? b : a), 5);
-if (!['easy', 'normal', 'hard', 'extreme'].includes(settings.difficulty)) settings.difficulty = 'normal';
+if (!['easy', 'normal', 'hard', 'extreme', 'chatty'].includes(settings.difficulty)) settings.difficulty = 'normal';
 // Status title from the latest rehearsal score.
 const lastRehearsal = () => store.get('pl.history', []).filter((h) => h.mode === 'rehearsal' && Number.isFinite(h.overall)).pop() || null;
 if (!['tiktok', 'shopee'].includes(settings.skin)) settings.skin = 'tiktok';
@@ -668,7 +668,7 @@ function renderHistory() {
 
 /* ---------------- briefing before the live ---------------- */
 let nextMissions = null;
-const DIFF_LABEL = { easy: 'ง่าย', normal: 'ปกติ', hard: 'ยาก', extreme: 'นรก' };
+const DIFF_LABEL = { easy: 'ง่าย', normal: 'ปกติ', hard: 'ยาก', extreme: 'นรก', chatty: 'คนไทย (ชวนคุยนอกเรื่อง)' };
 // Time slots so every product in the basket gets its turn: an opening, one slot per product
 // (repeating when there is time left), and a closing. Short sessions get shorter slots.
 const STEP_SECS = [60, 55, 50, 60, 40, 35];
@@ -1829,6 +1829,7 @@ const DIFF = {
   normal: { flow: 0.8, leave: 1, start: 5 },
   hard: { flow: 0.55, leave: 1.3, start: 3 },
   extreme: { flow: 0.5, leave: 1.4, start: 3 },
+  chatty: { flow: 0.8, leave: 1, start: 6 }, // plenty of viewers, but they would rather chat than buy
 };
 
 function beginSession() {
@@ -1898,6 +1899,7 @@ function onSecond(t) {
     if (S.P > 0.75 && S.goodStreak >= 15 && t > 40 && t - S.bigGiftAt > 45) bigGift(S.P > 0.88 ? 4 : S.P > 0.8 ? 3 : 2, t);
     if (S.combo && (silenceRun() >= 6 || t - S.lastGoodAt > 30)) { S.combo = 0; renderCombo(); }
     hypeTick(t);
+    if (S.offtopicRun && S.lastNameAt != null && t - S.lastNameAt < 2) S.offtopicRun = Math.max(0, S.offtopicRun - 2);
     maybeSuperfan(t, null, false);
     updateMissions(t);
     localHint(t);
@@ -1946,7 +1948,8 @@ function updatePerformance(t) {
   if (t - S.boostAt < 10) bonus += 0.08;
   local += Math.min(0.18, bonus);
   if (S.srResults > 0 && S.pending.some((q) => !q.answered && t - q.t > 20 && t - q.t < 60)) local -= 0.08;
-  local += { easy: 0.05, normal: 0, hard: -0.07, extreme: -0.1 }[settings.difficulty];
+  local += { easy: 0.05, normal: 0, hard: -0.07, extreme: -0.1, chatty: -0.05 }[settings.difficulty] ?? 0;
+  if (settings.difficulty === 'chatty' && S.lastNameAt != null && t - S.lastNameAt > 60) local -= 0.08; // drifted off the product with the chatters
   if (t < (S.toughMissUntil || -1)) local -= 0.15; // ignored the tough buyer
   if (t < S.violationUntil) local -= 0.3; // viewers distrust overclaims
   const aiFresh = S.Pai != null && t - S.PaiAt < 35 && sil < 3 && talk >= 0.2;
@@ -2109,7 +2112,10 @@ function localComment(t, openQ) {
     priceReact: said('price') ? 4 : 0,
     question: openQ < 3 ? 2.2 : 0,
     react: said('benefit') || said('demo') || heardFact(recent) ? 3 : 0.6,
-    hype: 0.3 + P * P * 3,
+    hype: (0.3 + P * P * 3) * (settings.difficulty === 'easy' ? 1.6 : 1),
+    praise: settings.difficulty === 'easy' ? 2.2 : 0,
+    // คนไทย: small talk, more of it when the host has drifted off the product
+    offtopic: settings.difficulty === 'chatty' ? 7 + (t - (S.lastNameAt ?? 0) > 40 ? 4 : 0) + (S.offtopicRun || 0) * 0.6 : 0,
     objection: hard ? (settings.difficulty === 'extreme' ? 2.4 : 1.6) * (1 - P * 0.4) : settings.difficulty === 'normal' ? 0.3 : 0,
     hello: t < 30 ? 1.5 : 0.2,
     // newcomers ask what is being sold when the product name has not been said for a while
@@ -2133,6 +2139,16 @@ function localComment(t, openQ) {
     return;
   }
   if (kind === 'hype') { addComment(name.display, pick(CHAT.hypeGeneral)); return; }
+  if (kind === 'praise') { addComment(name.display, pick(CHAT.praise)); return; }
+  if (kind === 'offtopic') {
+    // the same viewer often follows up on their own story
+    const again = S.lastOfftopic && t - S.lastOfftopic.t < 25 && Math.random() < 0.35;
+    addComment(again ? S.lastOfftopic.by : name.display, again ? pick(CHAT.offtopicFollow) : pick(CHAT.offtopic), 'offtopic');
+    S.lastOfftopic = { by: again ? S.lastOfftopic.by : name.display, t };
+    S.offtopicRun = Math.min(5, (S.offtopicRun || 0) + 1);
+    if (t - (S.offtopicHintAt ?? -99) > 50) { S.offtopicHintAt = t; showHint('ลูกค้าชวนคุยนอกเรื่อง: ตอบสั้น ๆ อย่างเป็นกันเอง แล้วพากลับมาที่สินค้า เช่น “ฝนตกแบบนี้ อยู่บ้านใช้ตัวนี้เลยค่ะ…”', 'coach'); }
+    return;
+  }
   if (kind === 'objection') { addComment(name.display, pick(cat.objections), 'tough'); return; }
   // question: prefer what the host has not covered yet
   const asked = new Set(S.pending.map((q) => q.text));

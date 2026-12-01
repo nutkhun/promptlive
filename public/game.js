@@ -53,7 +53,7 @@ export const MISSION_POOL = [
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 // harder crowds come and buy less, so audience targets come down to stay fair
-const DIFF_K = { easy: 1.15, normal: 1, hard: 0.85, extreme: 0.75 };
+const DIFF_K = { easy: 1.15, normal: 1, hard: 0.85, extreme: 0.75, chatty: 0.9 };
 
 export function missionTarget(m, minutes, diff, facts = {}) {
   const f = minutes / 15;

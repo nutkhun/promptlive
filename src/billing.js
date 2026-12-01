@@ -70,7 +70,7 @@ export async function startSession(env, uid, b) {
   const insert = (reserved, userId) => env.DB.prepare(`INSERT OR IGNORE INTO sessions (id, started_at, day, mode, skin, category, difficulty, minutes, device, installed, ai, user_id, reserved)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .bind(b.id, now, bangkokDay(now), mode, pick(b.skin, ['tiktok', 'shopee']), typeof b.category === 'string' ? b.category.slice(0, 20) : null,
-      pick(b.difficulty, ['easy', 'normal', 'hard', 'extreme']), minutes, pick(b.device, ['phone', 'desktop']), b.installed ? 1 : 0, b.ai ? 1 : 0, userId, reserved).run();
+      pick(b.difficulty, ['easy', 'normal', 'hard', 'extreme', 'chatty']), minutes, pick(b.device, ['phone', 'desktop']), b.installed ? 1 : 0, b.ai ? 1 : 0, userId, reserved).run();
 
   if (!uid) { await insert(null, null); return json({ ok: true, unlimited: true, minutes }); } // sign-in not in use
 
